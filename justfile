@@ -42,7 +42,7 @@ validate:
     Import-Module LibreDevOpsHelpers -Force
     Set-LdoLogFormat -Format Text
     Clear-LdoFinding
-    foreach ($path in @('.', 'examples/minimal', 'examples/complete')) {
+    foreach ($path in @('.', 'examples/minimal')) {
         Write-Host "== $path =="
         Invoke-LdoTerraformFmtCheck -CodePath $path
         terraform "-chdir=$path" init -backend=false -input=false | Out-Null
@@ -61,7 +61,7 @@ scan:
     Import-Module LibreDevOpsHelpers -Force
     Set-LdoLogFormat -Format Text
     Clear-LdoFinding
-    foreach ($path in @('.', 'examples/minimal', 'examples/complete')) {
+    foreach ($path in @('.', 'examples/minimal')) {
         Write-Host "== $path =="
         Invoke-LdoTrivy -CodePath $path
     }
@@ -91,21 +91,21 @@ test:
 docs:
     ./Sort-LdoTerraform.ps1 -IncludeExamples
 
-# Plan an example against the remote state. Example: just plan complete
-plan stack="complete":
+# Plan an example against the remote state. Example: just plan minimal
+plan stack="minimal":
     just _run plan {{ stack }} {{ workspace }}
 
-# Apply an example (plans first). Example: just apply complete
-apply stack="complete":
+# Apply an example (plans first). Example: just apply minimal
+apply stack="minimal":
     just _run apply {{ stack }} {{ workspace }}
 
-# Destroy an example. Example: just destroy complete
-destroy stack="complete":
+# Destroy an example. Example: just destroy minimal
+destroy stack="minimal":
     just _run destroy {{ stack }} {{ workspace }}
 
 # Apply an example then always destroy it in the same run (destroy even if apply fails), so
 # nothing is left running to incur Azure cost. Mirrors the CI self-test. Defaults to the minimal
-# example. Example: just e2e complete
+# example. Example: just e2e minimal
 e2e stack="minimal":
     #!/usr/bin/env pwsh
     Set-StrictMode -Version Latest
