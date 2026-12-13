@@ -68,7 +68,7 @@ prefer it.
 ```hcl
 module "logic_app_workflows" {
   source  = "libre-devops/logic-app-standard-workflows/azapi"
-  version = "~> 1.0"
+  version = "~> 5.0"
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 
@@ -95,6 +95,16 @@ module "logic_app_workflows" {
   }
 }
 ```
+
+## Upgrading from 1.x
+
+Version 5.0.0 follows the Libre DevOps convention that a module's major version matches the
+azurerm major it requires: 1.x required azurerm 4, and 5.x requires azurerm `>= 5.0.0, < 6.0.0`.
+Nothing else changes for a caller. The module's azurerm resources were already on their azurerm 5
+form (the package blob is addressed by `storage_container_id`), and azurerm 5 changed nothing in
+the storage account and SAS data sources it reads. The calling stack's provider block needs
+`Microsoft.Storage` and `Microsoft.Web` in `resource_providers_to_register`, since azurerm 5
+registers none by default, and the host module moves to `~> 5.0` alongside.
 
 ## Authoring: the same round trip as Consumption
 

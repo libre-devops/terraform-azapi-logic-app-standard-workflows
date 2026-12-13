@@ -147,8 +147,7 @@ resource "azurerm_storage_blob" "package" {
   count = local.build_package ? 1 : 0
 
   name = "${var.package_blob_prefix}-${substr(data.archive_file.package[0].output_sha256, 0, 16)}.zip"
-  # storage_container_id rather than the account/container name pair: the pair is deprecated and
-  # goes away in azurerm v5.
+  # storage_container_id rather than the account/container name pair: azurerm 5 removed the pair.
   storage_container_id = "${var.package_storage.storage_account_id}/blobServices/default/containers/${var.package_storage.container_name}"
   type                 = "Block"
   source               = data.archive_file.package[0].output_path

@@ -68,7 +68,7 @@ prefer it.
 ```hcl
 module "logic_app_workflows" {
   source  = "libre-devops/logic-app-standard-workflows/azapi"
-  version = "~> 1.0"
+  version = "~> 5.0"
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 
@@ -95,6 +95,16 @@ module "logic_app_workflows" {
   }
 }
 ```
+
+## Upgrading from 1.x
+
+Version 5.0.0 follows the Libre DevOps convention that a module's major version matches the
+azurerm major it requires: 1.x required azurerm 4, and 5.x requires azurerm `>= 5.0.0, < 6.0.0`.
+Nothing else changes for a caller. The module's azurerm resources were already on their azurerm 5
+form (the package blob is addressed by `storage_container_id`), and azurerm 5 changed nothing in
+the storage account and SAS data sources it reads. The calling stack's provider block needs
+`Microsoft.Storage` and `Microsoft.Web` in `resource_providers_to_register`, since azurerm 5
+registers none by default, and the host module moves to `~> 5.0` alongside.
 
 ## Authoring: the same round trip as Consumption
 
@@ -183,3 +193,68 @@ subscription with compute quota, and until someone runs it there, treat that ste
 Microsoft's documentation rather than observed.
 
 The teardown ran and succeeded, so the failed run left nothing behind.
+
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.17.0, < 2.0.0 |
+| <a name="requirement_archive"></a> [archive](#requirement\_archive) | >= 2.4.0, < 3.0.0 |
+| <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) | >= 2.5.0, < 3.0.0 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
+| <a name="requirement_time"></a> [time](#requirement\_time) | >= 0.11.0, < 1.0.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| <a name="provider_archive"></a> [archive](#provider\_archive) | 2.8.0 |
+| <a name="provider_azapi"></a> [azapi](#provider\_azapi) | 2.12.0 |
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | 5.16.0 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
+| <a name="provider_time"></a> [time](#provider\_time) | 0.14.1 |
+
+## Modules
+
+No modules.
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [azapi_resource.deploy](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) | resource |
+| [azurerm_storage_blob.package](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_blob) | resource |
+| [terraform_data.package_version](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [time_static.sas](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/static) | resource |
+| [archive_file.package](https://registry.terraform.io/providers/hashicorp/archive/latest/docs/data-sources/file) | data source |
+| [azurerm_storage_account.package](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/storage_account) | data source |
+| [azurerm_storage_account_blob_container_sas.package](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/storage_account_blob_container_sas) | data source |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| <a name="input_api_version"></a> [api\_version](#input\_api\_version) | API version for the Microsoft.Web/sites/extensions deployment resource. | `string` | `"2024-04-01"` | no |
+| <a name="input_extra_files"></a> [extra\_files](#input\_extra\_files) | Extra files placed in the package, keyed by path relative to the package root, value is the file content. Use for artifacts a workflow references, such as a Liquid map or an XSLT. Keys may contain forward slashes to nest. | `map(string)` | `{}` | no |
+| <a name="input_host_json"></a> [host\_json](#input\_host\_json) | host.json content, as a string. Defaults to the extension bundle host.json a Standard project is scaffolded with. Override to pin a different bundle range or to set runtime options. | `string` | `null` | no |
+| <a name="input_logic_app_id"></a> [logic\_app\_id](#input\_logic\_app\_id) | Resource id of the EXISTING Logic App Standard site the workflows deploy into (Microsoft.Web/sites). This module owns content, never the host: the plan, storage account and site come from libre-devops/logic-app-standard/azurerm or your own configuration. | `string` | n/a | yes |
+| <a name="input_managed_api_connections"></a> [managed\_api\_connections](#input\_managed\_api\_connections) | Managed API connections written into connections.json, keyed by the name the workflows<br/>reference. Standard is not Consumption here, and the differences bite:<br/><br/>  - Standard uses V2 connections, which REQUIRE an access policy granting the app's identity<br/>    access. Consumption V1 connections reject access policies outright. This module does not<br/>    create those policies: they belong with the connection, not with the content.<br/>  - The authentication block must be the AZURE format, not the Visual Studio Code format.<br/>    managed\_identity\_auth writes {"type": "ManagedServiceIdentity"}, which is what Azure<br/>    expects; the local VS Code shape (Raw plus an appsetting key) must be converted before<br/>    release, and forgetting is the classic Standard deployment failure. | <pre>map(object({<br/>    connection_id          = string<br/>    managed_api_id         = string<br/>    connection_runtime_url = string<br/>    managed_identity_auth  = optional(bool, true)<br/>  }))</pre> | `{}` | no |
+| <a name="input_package_blob_prefix"></a> [package\_blob\_prefix](#input\_package\_blob\_prefix) | Prefix for the package blob name inside the container. The content hash is always appended, so a content change is a new blob and the deploy is re-triggered. | `string` | `"logic-app-standard"` | no |
+| <a name="input_package_output_path"></a> [package\_output\_path](#input\_package\_output\_path) | Where the built zip is written locally before upload. Defaults to the root module's .terraform directory, which is already gitignored and already ephemeral. | `string` | `null` | no |
+| <a name="input_package_storage"></a> [package\_storage](#input\_package\_storage) | Where the package is staged so the platform can fetch it. ARM carries no bytes, so the zip has<br/>to live at a URI the Logic App can GET.<br/><br/>  storage\_account\_id    Resource id of the account holding the container.<br/>  container\_name        An EXISTING private container. The read SAS below is the access.<br/>  sas\_expiry\_hours      Lifetime of the read SAS minted for the deploy. Short on purpose: it<br/>                        only has to outlive the apply.<br/><br/>Leave null and set package\_uri instead if you stage the package yourself. | <pre>object({<br/>    storage_account_id = string<br/>    container_name     = string<br/>    sas_expiry_hours   = optional(number, 2)<br/>  })</pre> | `null` | no |
+| <a name="input_package_uri"></a> [package\_uri](#input\_package\_uri) | A URI the platform can GET the package from, when you stage it yourself. Mutually exclusive with package\_storage: the module then deploys this URI and builds nothing. | `string` | `null` | no |
+| <a name="input_service_provider_connections"></a> [service\_provider\_connections](#input\_service\_provider\_connections) | Service provider (built-in) connections written into connections.json, keyed by name, each an object passed through as authored. These are the in-process connectors (Azure Blob, Service Bus, SQL and friends), which use no managed connector infrastructure and therefore carry no access policy and no managed API id. | `any` | `{}` | no |
+| <a name="input_workflows"></a> [workflows](#input\_workflows) | The workflows to deploy, keyed by workflow name. The key becomes the folder name in the<br/>package, so it is the name shown in the portal and in every run history entry.<br/><br/>  definition  The workflow.json content, as a STRING, normally rendered with templatefile.<br/>              Two shapes are accepted, because both are what Azure gives you:<br/>                a Standard workflow.json   {"definition": {...}, "kind": "Stateful"}<br/>                a bare definition          {"$schema": ..., "triggers": {...}, ...}<br/>              A bare definition is wrapped with `kind` below. An already-wrapped shape keeps<br/>              its own kind unless `kind` is set here, which wins.<br/><br/>  kind        Stateful (default) or Stateless. Stateless has a 5 minute execution ceiling and<br/>              no run history, which is the wrong trade for almost every playbook: the Libre<br/>              DevOps standard says Stateful unless you have MEASURED that 5 minutes is always<br/>              enough.<br/><br/>There is no deploy\_tier here, unlike the Consumption module. Every workflow in a Standard app<br/>ships in one package and the host loads them together, so there is no ordering to express. | <pre>map(object({<br/>    definition = string<br/>    kind       = optional(string)<br/>  }))</pre> | n/a | yes |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| <a name="output_deployment_id"></a> [deployment\_id](#output\_deployment\_id) | Resource id of the ZipDeploy extension deployment. |
+| <a name="output_package_blob_name"></a> [package\_blob\_name](#output\_package\_blob\_name) | Name of the uploaded package blob, which carries the content hash. Null when package\_uri was supplied. |
+| <a name="output_package_files"></a> [package\_files](#output\_package\_files) | The package contents by path, as deployed. Useful in a test to assert what was built without unzipping anything. |
+| <a name="output_package_sha256"></a> [package\_sha256](#output\_package\_sha256) | SHA256 of the built package. This is the promotion and rollback record: it is what changed when the deployment re-ran, and the only stable identity a Standard content deploy has. |
+| <a name="output_package_uri"></a> [package\_uri](#output\_package\_uri) | The URI the platform was told to fetch the package from. Carries a short-lived read SAS when the module built the package, so treat it as sensitive. |
+| <a name="output_workflow_names"></a> [workflow\_names](#output\_workflow\_names) | The workflow names deployed, which are the folder names in the package and the names shown in the portal. |
+<!-- END_TF_DOCS -->
