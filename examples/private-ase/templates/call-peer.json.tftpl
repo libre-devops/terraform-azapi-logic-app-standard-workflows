@@ -1,0 +1,65 @@
+{
+    "definition": {
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "triggers": {
+            "Recurrence_every_5_minutes": {
+                "type": "Recurrence",
+                "recurrence": {
+                    "frequency": "Minute",
+                    "interval": 5
+                }
+            }
+        },
+        "actions": {
+            "Get_peer_callback_URL": {
+                "description": "Asks ARM for the other app's trigger URL (Workflow Triggers - List Callback Url) with this app's system identity, which holds Logic Apps Standard Operator on that app only. The URL is fetched at run time, so it is never in Terraform state; secure outputs keep its SAS out of run history.",
+                "type": "Http",
+                "inputs": {
+                    "method": "POST",
+                    "uri": "https://management.azure.com${peer_app_id}/hostruntime/runtime/webhooks/workflow/api/management/workflows/${peer_workflow}/triggers/${peer_trigger}/listCallbackUrl?api-version=${web_api_version}",
+                    "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "audience": "https://management.azure.com/"
+                    }
+                },
+                "runtimeConfiguration": {
+                    "secureData": {
+                        "properties": [
+                            "outputs"
+                        ]
+                    }
+                },
+                "runAfter": {}
+            },
+            "Call_peer_over_the_ILB": {
+                "description": "The callback URL's host is <app>.<ase>.appserviceenvironment.net, which the VNet-linked ASE zone resolves to the internal load balancer. Secure inputs keep the SAS out of run history.",
+                "type": "Http",
+                "inputs": {
+                    "method": "POST",
+                    "uri": "@body('Get_peer_callback_URL')?['value']",
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": {
+                        "caller": "${app_name}"
+                    }
+                },
+                "runtimeConfiguration": {
+                    "secureData": {
+                        "properties": [
+                            "inputs"
+                        ]
+                    }
+                },
+                "runAfter": {
+                    "Get_peer_callback_URL": [
+                        "Succeeded"
+                    ]
+                }
+            }
+        },
+        "outputs": {}
+    },
+    "kind": "Stateful"
+}

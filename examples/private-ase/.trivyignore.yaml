@@ -1,0 +1,18 @@
+# Trivy waivers for this example, applied when the example folder itself is scanned. The
+# repository root's .trivyignore.yaml carries the same waiver for the root scan CI runs; keep the
+# statements in step.
+misconfigurations:
+  - id: AVD-AZU-0010
+    paths:
+      - "**/.terraform/modules/**"
+      - "libre-devops/**"
+    statement: >-
+      Storage account network rules without the trusted Microsoft services bypass, raised inside
+      libre-devops/storage-account/azurerm on this example's deployment-package account, where
+      the example sets bypass None on purpose. Nothing here relies on a trusted-service exception:
+      the ASE apps fetch the package through the account's blob private endpoint, whatever runs
+      Terraform writes it from the one allow-listed IP (or through the private endpoint from
+      inside the VNet), and listServiceSas is a management-plane call. The account also sits in a
+      network security perimeter in Enforced mode, where Microsoft documents that trusted-service
+      exceptions are not honoured at all. Scoped to downloaded module paths only, so it can never
+      mask a finding in this example's own code.

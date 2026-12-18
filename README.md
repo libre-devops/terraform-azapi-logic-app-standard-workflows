@@ -72,11 +72,12 @@ module "logic_app_workflows" {
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 
-  # A deployment-package account of its own (libre-devops/storage-account), never the app's
-  # runtime storage. Whatever runs Terraform needs Storage Blob Data Contributor on it.
+  # A deployment-package account of its own (libre-devops/storage-account 5.1 or later, which
+  # also creates the container), never the app's runtime storage. Whatever runs Terraform needs
+  # Storage Blob Data Contributor on it.
   package_storage = {
     storage_account_id = module.package_storage.ids["stldouksprdpkg001"]
-    container_name     = azurerm_storage_container.packages.name
+    container_name     = module.package_storage.containers["stldouksprdpkg001/deployments"].name
   }
 
   managed_api_connections = {
@@ -97,6 +98,17 @@ module "logic_app_workflows" {
   }
 }
 ```
+
+## Examples
+
+- [`examples/minimal`](./examples/minimal): one Logic App on a WS1 plan, one workflow, the package
+  account from the storage-account module. The CI self-test applies and destroys it.
+- [`examples/private-ase`](./examples/private-ase): two Logic Apps on an internal App Service
+  Environment v3 with private runtime storage, a private package fetch, a private DCE behind an
+  Azure Monitor private link scope, an app-to-app call over the ASE's internal load balancer, NSGs
+  and a network security perimeter, all from libre-devops modules. Not in the self-test: an ASE
+  takes hours to create and bills from the first hour. Its README has the cost, the reasons for an
+  ASE and the read-only commands that verify a run.
 
 ## The deployment package
 
@@ -155,10 +167,33 @@ So, for a package account behind a private endpoint (public network access off):
 The runtime account is a separate matter, handled by the host module's `private_storage` (its four
 private endpoints, the content share, VNet integration).
 
-What has not been run live: a ZipDeploy with the package account behind a private endpoint, or the
-fetch over VNet integration. The public path, including the `listServiceSas` token, is proven (see
-Status). The private paths above follow from where each request comes from and from Microsoft's
-documentation, not from an observed run.
+### App Service Environment v3
+
+The [`private-ase`](./examples/private-ase) example puts all three steps behind private endpoints
+on an internal ASE v3, and shows what is left public and why.
+
+- **Private.** The apps have no public endpoint: they and their scm sites answer on the ASE's
+  internal load balancer, through a `<ase>.appserviceenvironment.net` zone linked to the VNet. Each
+  app's runtime account has public access off and four private endpoints. The package account has a
+  blob private endpoint, so the fetch (step 2) never leaves the VNet; an app on an ASE needs no VNet
+  integration or route-all for that, only the `privatelink.blob.core.windows.net` zone. Monitoring
+  goes through an Azure Monitor private link scope with private-only ingestion.
+- **Still public, and only for the runner.** The package upload (step 1) is a data-plane write from
+  wherever Terraform runs. With `allow_runner_ip = true` (the default) the package account admits
+  the runner's egress IP and nothing else: firewall default Deny, no `AzureServices` bypass, and a
+  network security perimeter whose one inbound rule is that IP. The perimeter's rule also lets the
+  runner query the workspace for the proof. Minting the SAS and starting ZipDeploy (step 3) are ARM
+  calls and need no network path.
+- **Runners inside the VNet remove it.** Set `allow_runner_ip = false` and pass the runner's
+  subnet in `runner_address_prefixes`: the package account's public endpoint is then off, the
+  perimeter has no inbound rule, and the private endpoint subnet's NSG admits the runner on 443. The
+  runner's network must resolve `privatelink.blob.core.windows.net` to the private endpoint.
+
+What has not been run live: a ZipDeploy with the package account behind a private endpoint, the
+fetch over VNet integration, or the `private-ase` example, which has been validated and planned
+against a real subscription but not applied. The public path, including the `listServiceSas` token,
+is proven (see Status). The private paths above follow from where each request comes from and from
+Microsoft's documentation, not from an observed run.
 
 ## Application Insights telemetry
 
@@ -289,7 +324,8 @@ finding that should be fixed.
 | Trivy ID | Resource | Finding | Justification |
 |----------|----------|---------|---------------|
 | `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised against the **dependency** host module this module composes with and does not own. Trivy follows registry module sources, so a finding inside the host module surfaces here even though nothing in this repository declares that resource. The host module carries its own documented waiver for the same id, and its reasoning holds: a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default without private endpoints would break the app; the working lockdown is VNet integration plus private endpoints, which its `private_storage` mode wires once the caller provides that topology. Scoped to downloaded module paths only, so it can never mask a finding in this repository's own code. |
-| `AVD-AZU-0012` | the example's deployment-package account (`libre-devops/storage-account/azurerm`) in `examples/` | Storage account network rules default action should be Deny | The example's deployment-package account sets `network_rules.default_action = "Allow"` on purpose. An earlier version set Deny with the `AzureServices` bypass and the live self-test failed with a 403 writing the package blob: the bypass covers the platform fetching the package, not the runner writing it. The working lockdowns are caller topology (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet), described under Private networking. Scoped to `examples/` only. |
+| `AVD-AZU-0012` | the example's deployment-package account (`libre-devops/storage-account/azurerm`) in `examples/` | Storage account network rules default action should be Deny | The minimal example's deployment-package account sets `network_rules.default_action = "Allow"` on purpose. An earlier version set Deny with the `AzureServices` bypass and the live self-test failed with a 403 writing the package blob: the bypass covers the platform fetching the package, not the runner writing it. The working lockdowns are caller topology (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet), described under Private networking. Scoped to `examples/` only. |
+| `AVD-AZU-0010` | the `private-ase` example's deployment-package account (`libre-devops/storage-account/azurerm`) | Storage account network rules should allow the trusted Microsoft services bypass | The example sets `bypass = ["None"]` on purpose: nothing relies on a trusted-service exception. The ASE apps fetch the package through the account's blob private endpoint, the runner writes it from the one allow-listed IP (or from inside the VNet), and `listServiceSas` is a management-plane call. The account also sits in a network security perimeter in Enforced mode, where Microsoft documents that trusted-service exceptions are not honoured. Scoped to downloaded module paths only. |
 
 ## Status
 
@@ -325,7 +361,8 @@ account denied the runner that writes the blob (fixed; see the comment in
 `examples/minimal/main.tf`), and the UK South quota above.
 
 Not run live: a package account behind a private endpoint, the fetch over VNet integration, an App
-Service Environment v3, and the `app_insights_enhanced_telemetry` setting.
+Service Environment v3 (the `private-ase` example is validated and planned, 104 resources, but not
+applied), and the `app_insights_enhanced_telemetry` setting.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements

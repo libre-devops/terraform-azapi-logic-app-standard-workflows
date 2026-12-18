@@ -45,3 +45,17 @@ misconfigurations:
       service with a self-hosted runner inside the VNet. Both are documented in the example and in
       the README (Private networking). Scoped to examples/ so it can never mask a finding in the
       module itself.
+
+  - id: AVD-AZU-0010
+    paths:
+      - "**/.terraform/modules/**"
+      - "libre-devops/**"
+    statement: >-
+      Storage account network rules without the trusted Microsoft services bypass, raised inside
+      libre-devops/storage-account/azurerm on the private-ase example's deployment-package
+      account, where the example sets bypass None on purpose: the ASE apps fetch the package
+      through the account's blob private endpoint, whatever runs Terraform writes it from the one
+      allow-listed IP (or from inside the VNet), and the account sits in a network security
+      perimeter in Enforced mode, where Microsoft documents that trusted-service exceptions are
+      not honoured. Mirrors examples/private-ase/.trivyignore.yaml. Scoped to downloaded module
+      paths only, so it can never mask a finding in this repository's own code.
