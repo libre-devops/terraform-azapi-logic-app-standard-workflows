@@ -2,17 +2,22 @@ provider "azurerm" {
   features {}
 
   # azurerm 5 registers no resource providers by default, so name the ones this example needs:
-  # the network, the ASE and its apps, storage, and Azure Monitor.
-  resource_providers_to_register = [
+  # the network, the ASE and its apps, storage, and Azure Monitor; external mode adds Microsoft
+  # Sentinel.
+  resource_providers_to_register = concat([
     "Microsoft.Insights",
     "Microsoft.Network",
     "Microsoft.OperationalInsights",
     "Microsoft.Storage",
     "Microsoft.Web",
-  ]
+  ], var.ase_mode == "external" ? ["Microsoft.SecurityInsights"] : [])
 
   # The package upload is an Entra data-plane write, not a shared key one.
   storage_use_azuread = true
 }
 
 provider "azapi" {}
+
+# External mode looks up Microsoft Sentinel's service principal (Azure Security Insights) in
+# Microsoft Entra ID; whatever runs Terraform needs to be able to read service principals.
+provider "azuread" {}

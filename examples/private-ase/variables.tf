@@ -1,7 +1,18 @@
 variable "allow_runner_ip" {
-  description = "Let the public IP of whatever runs Terraform reach the package account (firewall ip_rules and a network security perimeter inbound rule) and the workspace (perimeter inbound rule, for the verification queries). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, the perimeter has no inbound rule, and the runner reaches the package through its private endpoint (see runner_address_prefixes)."
+  description = "Let the public IP of whatever runs Terraform reach the package account (firewall ip_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, the perimeter has no inbound rule, and the runner reaches the package through its private endpoint (see runner_address_prefixes)."
   type        = bool
   default     = true
+}
+
+variable "ase_mode" {
+  description = "What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table."
+  type        = string
+  default     = "internal"
+
+  validation {
+    condition     = contains(["internal", "external"], var.ase_mode)
+    error_message = "ase_mode must be internal or external."
+  }
 }
 
 variable "deployed_branch" {
@@ -37,6 +48,17 @@ variable "runner_address_prefixes" {
   description = "Address prefixes of a self-hosted runner inside the VNet or a peered one, allowed through the private endpoint subnet's NSG on 443 to upload the package. Use with allow_runner_ip = false; the runner's network also needs the privatelink.blob.core.windows.net zone."
   type        = list(string)
   default     = []
+}
+
+variable "scm_ip_restriction_default_action" {
+  description = "External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if a live run fails the deploy with Deny, set Allow and say so in the run's findings. Internal mode leaves the scm site alone: it is on the internal load balancer."
+  type        = string
+  default     = "Deny"
+
+  validation {
+    condition     = contains(["Allow", "Deny"], var.scm_ip_restriction_default_action)
+    error_message = "scm_ip_restriction_default_action must be Allow or Deny."
+  }
 }
 
 variable "short" {

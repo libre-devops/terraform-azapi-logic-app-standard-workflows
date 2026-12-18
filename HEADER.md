@@ -102,9 +102,11 @@ module "logic_app_workflows" {
 - [`examples/private-ase`](./examples/private-ase): two Logic Apps on an internal App Service
   Environment v3 with private runtime storage, a private package fetch, a private DCE behind an
   Azure Monitor private link scope, an app-to-app call over the ASE's internal load balancer, NSGs
-  and a network security perimeter, all from libre-devops modules. Not in the self-test: an ASE
-  takes hours to create and bills from the first hour. Its README has the cost, the reasons for an
-  ASE and the read-only commands that verify a run.
+  and a network security perimeter, all from libre-devops modules. `ase_mode = "external"` proves
+  a Microsoft Sentinel playbook on the ASE instead: an external ASE whose apps admit only the
+  `AzureSentinel` service tag, with storage, the package fetch and the DCE still private. Not in the
+  self-test: an ASE takes hours to create and bills from the first hour. Its README has the cost,
+  the reasons for an ASE and the commands that verify a run.
 
 ## The deployment package
 
@@ -389,5 +391,6 @@ account denied the runner that writes the blob (fixed; see the comment in
 `examples/minimal/main.tf`), and the UK South quota above.
 
 Not run live: a package account behind a private endpoint, the fetch over VNet integration, an App
-Service Environment v3 (the `private-ase` example is validated and planned, 104 resources, but not
-applied), and the `app_insights_enhanced_telemetry` setting.
+Service Environment v3 (the `private-ase` example is validated and planned, 104 resources in
+internal mode and 111 in external mode, but not applied), and the `app_insights_enhanced_telemetry`
+setting.

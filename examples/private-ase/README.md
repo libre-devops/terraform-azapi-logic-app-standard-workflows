@@ -14,10 +14,29 @@
 
 # Private App Service Environment example
 
-Two Logic App Standard apps on an internal (ILB) App Service Environment v3, fully private: runtime
-storage, the deployment package fetch, the Azure Monitor ingestion path and an app-to-app call all
-stay inside the VNet. Every supporting resource comes from a libre-devops Registry module; this
-module deploys the workflows. Not part of the CI self-test.
+Two Logic App Standard apps on an App Service Environment v3, in one of two modes set by
+`ase_mode`. The default, `internal`, is fully private: an internal (ILB) ASE, with runtime storage,
+the deployment package fetch, the Azure Monitor ingestion path and an app-to-app call all inside
+the VNet. `external` proves option 3 for Microsoft Sentinel: Sentinel runs a Standard playbook on
+the ASE through a public endpoint that admits only the `AzureSentinel` service tag, while runtime
+storage, the package fetch and the DCE stay private. Every supporting resource comes from a
+libre-devops module; this module deploys the workflows. Not part of the CI self-test.
+
+## Modes
+
+| | `internal` (default) | `external` |
+|---|---|---|
+| ASE | Internal (ILB), load balancing mode `Web, Publishing`. Domain `<ase>.appserviceenvironment.net`. | External, load balancing mode `None`, private endpoints for apps allowed. Domain `<ase>.p.azurewebsites.net`, in public DNS. |
+| Inbound to the apps | The internal load balancer only. No public address. | A public address. The ASE subnet's NSG admits 443 from `AzureSentinel`; each app denies unmatched traffic and allows only `AzureSentinel`; each scm site denies all public traffic. |
+| App-to-app call | App 2 to app 1 over the internal load balancer, through the ASE's private zone. | App 2 to app 1 through app 1's private endpoint, through a private zone named after app 1's host name. Access restrictions do not apply there. |
+| Microsoft Sentinel | None. | Onboarded on the workspace, with health monitoring; a V2 `azuresentinel` connection; a `sentinel-incident` playbook on app 1; an automation rule that runs it on every new incident. |
+| Network security perimeter | The three storage accounts, the workspace and the DCE. | The three storage accounts. The workspace and the DCE stay out (see [Option 3](#option-3-sentinel-playbooks-on-an-external-ase)). |
+| Runtime storage, package fetch, DCE | Private. | Private, unchanged. |
+| Planned on 18 December 2026 | 104 resources. | 111 resources. |
+| What it proves | Standard on an ASE v3 runs with nothing public except the runner's package upload. | Sentinel can run a Standard playbook hosted on an ASE v3 through a public endpoint that admits only Sentinel, with everything behind the app still private. |
+
+An ASE's load balancing mode is set when it is created, so switching `ase_mode` on a built
+environment replaces the ASE: hours to delete and hours to create. Pick the mode before applying.
 
 ## Cost and time
 
@@ -34,16 +53,33 @@ Read this before applying.
   | Meter | Price | Here |
   |---|---|---|
   | App Service Isolated v2, Windows I1v2 | GBP 0.4308 (USD 0.565) per hour | 1 instance |
-  | Private endpoint | GBP 0.0076 (USD 0.01) per hour | 10 endpoints |
+  | Private endpoint | GBP 0.0076 (USD 0.01) per hour | 10 endpoints (11 in external mode) |
   | Private DNS zone | GBP 0.3813 (USD 0.50) per month, plus GBP 0.305 per million queries | 9 zones |
   | Log Analytics ingestion | GBP 2.196 per GB after the free allowance | a few rows |
+  | Microsoft Sentinel, pay-as-you-go analysis (external mode) | GBP 4.1023 (USD 5.38) per GB | a few rows |
+  | Logic Apps Standard connector action (external mode) | GBP 0.0001 (USD 0.000125) per call | two per incident |
 
-- **One 8 hour run:** about GBP 3.45 for the I1v2, GBP 0.61 for the endpoints, up to GBP 3.43 for
-  the zones, and pennies for storage, ingestion and queries: under GBP 8 (about USD 10).
-- **Forgotten for a month:** about GBP 315 for the I1v2 and GBP 55 for the endpoints.
-- **No meter.** NSGs, the network security perimeter, the Azure Monitor private link scope, the DCE
-  and the DCR have no meter in the retail price list. Microsoft Learn publishes no price for a
-  network security perimeter either, so treat it as free but unconfirmed.
+- **Sentinel's free trial.** Learn says the first 10 GB a day ingested into a workspace newly
+  enabled for Sentinel is free for 31 days, Log Analytics ingestion and Sentinel analysis both,
+  with a limit of 20 workspaces per tenant. A proof writes kilobytes. Automation charges are not
+  waived, but on an ASE v3 the playbook runs on the I1v2 already counted. The Sentinel connector's
+  calls are managed connector operations, which Learn says the Standard model bills per call at the
+  Standard or Enterprise connector rate; the connector reference lists it as class Standard.
+- **One 8 hour run:** about GBP 3.45 for the I1v2, GBP 0.61 for the endpoints (GBP 0.67 in external
+  mode), up to GBP 3.43 for the zones, and pennies for storage, ingestion, Sentinel and queries:
+  under GBP 8 (about USD 10) in either mode.
+- **Forgotten for a month:** about GBP 315 for the I1v2 and GBP 55 for the endpoints (GBP 61 in
+  external mode).
+- **No meter.** NSGs, the network security perimeter, the Azure Monitor private link scope, the DCE,
+  the DCR, API connections and automation rules have no meter in the retail price list. Microsoft
+  Learn publishes no price for a network security perimeter either, so treat it as free but
+  unconfirmed.
+
+Sources: [Azure Retail Prices API](https://prices.azure.com/api/retail/prices) (serviceName
+`Sentinel` and `Logic Apps`, UK South, 18 December 2026),
+[Sentinel billing, free trial](https://learn.microsoft.com/azure/sentinel/billing#free-trial),
+[Logic Apps pricing model](https://learn.microsoft.com/azure/logic-apps/logic-apps-pricing),
+[Microsoft Sentinel connector class](https://learn.microsoft.com/connectors/azuresentinel/).
 
 Destroy straight after the proof, and check that nothing is left behind.
 
@@ -51,12 +87,14 @@ Destroy straight after the proof, and check that nothing is left behind.
 
 Microsoft's own comparison says private inbound access, or removing public exposure, does not on its
 own need an ASE: a Workflow Standard (WS) plan with VNet integration and private endpoints gets
-there. An ASE is for the rest of the list below.
+there. An ASE is for the rest of the list below. "Private" here means the default, internal mode;
+external mode gives up private inbound for Sentinel's sake and keeps everything else (see
+[Option 3](#option-3-sentinel-playbooks-on-an-external-ase)).
 
-| | WS plan, VNet integration, private endpoints | Internal ASE v3 |
+| | WS plan, VNet integration, private endpoints | ASE v3 |
 |---|---|---|
 | Compute | Dedicated workers, but the front ends and file servers are shared with other customers. | Single tenant: the whole environment, front ends included, is yours. Dedicated hosts are optional (I1v2 to I3v2, at extra cost). |
-| Inbound | A private endpoint per app on the shared front ends, with public access turned off per app. The scm site uses the same endpoint through its own DNS record. | No public endpoint at all: every app and scm site answers on your internal load balancer's IP in the ASE subnet. |
+| Inbound | A private endpoint per app on the shared front ends, with public access turned off per app. The scm site uses the same endpoint through its own DNS record. | Internal ASE: no public endpoint at all; every app and scm site answers on your internal load balancer's IP in the ASE subnet. External ASE: a public inbound address in front of every app, filtered by the ASE subnet's NSG and each app's access restrictions; private endpoints for individual apps once the ASE allows them. |
 | Outbound | Regional VNet integration, with route-all set per app. | All outbound traffic leaves from the ASE subnet by default, so one route table or firewall covers every app. |
 | NSGs | Inbound through the private endpoint's subnet, outbound through the integration subnet. | Inbound and outbound on the ASE subnet, including the platform's non-HTTP ports. |
 | Storage keys | Must stay on: Learn says key access cannot be disabled for Standard on the Workflow Service Plan. | Can be disabled once host storage authenticates with a managed identity (see the first caveat). |
@@ -68,8 +106,9 @@ there. An ASE is for the rest of the list below.
 
 - **Security baselines map straight onto it.** No public endpoints, all egress through a firewall,
   dedicated compute, and no shared-key storage (the built-in Azure Policy "Storage accounts should
-  prevent shared key access"). An ASE gives the first three at environment level and makes the
-  fourth possible.
+  prevent shared key access"). An internal ASE gives the first three at environment level and makes
+  the fourth possible. An external ASE keeps the last three, and replaces "no public endpoints"
+  with a public endpoint filtered to named sources at the NSG and at each app.
 - **One network boundary to audit.** On an ASE the network controls sit outside the apps'
   configuration. On the multitenant service each feature is enabled per app, and RBAC or a policy
   has to stop anyone changing it.
@@ -94,22 +133,27 @@ is that shape.
   Microsoft's global, multitenant connector service and reached through each connection's
   `connectionRuntimeUrl`. For a fully private workflow use the built-in connectors, which run in the
   same process as the Logic Apps runtime: HTTP with a managed identity (as here), Service Bus, Blob
-  and Key Vault among them.
+  and Key Vault among them. External mode uses one managed connector on purpose: the Microsoft
+  Sentinel connector, which has no built-in equivalent and is how a playbook gets its trigger.
 
 ### Where the reasons show up in this example
 
-- **The internal ASE:** single-tenant compute, no public inbound, and environment-level networking.
+- **The ASE:** single-tenant compute and environment-level networking in both modes; no public
+  inbound in internal mode, and in external mode a public inbound address that admits only
+  Microsoft Sentinel.
 - **Private runtime storage:** each app's account has public access off and four private
   endpoints, the shape the storage-key and firewall baselines expect.
 - **Private package fetch:** the apps pull their package through a blob private endpoint; the only
   public address the package account admits is the runner's, and none with a VNet runner.
 - **Private DCE and private link scope:** the DCE has no public endpoint and ingestion is private
   only, so a row in the workspace can only have arrived through the VNet.
-- **App-to-app call over the internal load balancer:** inbound traffic between apps never leaves the
-  ASE's VNet.
-- **NSGs:** the subnet-level inbound control an ASE supports, with only the required ports open.
+- **App-to-app call:** inbound traffic between apps never leaves the ASE's VNet: over the internal
+  load balancer in internal mode, through app 1's private endpoint in external mode.
+- **NSGs:** the subnet-level inbound control an ASE supports, with only the required ports open; in
+  external mode the only internet source allowed in is the `AzureSentinel` service tag.
 - **Network security perimeter:** one place that governs the public endpoints of the PaaS resources
-  and logs every allowed and denied access.
+  and logs every allowed and denied access (the storage accounts in both modes; the workspace and
+  the DCE in internal mode only).
 
 Sources:
 [App Service Environment overview](https://learn.microsoft.com/azure/app-service/environment/overview),
@@ -122,30 +166,183 @@ Sources:
 [Prevent Shared Key authorization](https://learn.microsoft.com/azure/storage/common/shared-key-authorization-prevent),
 [azurerm #25419](https://github.com/hashicorp/terraform-provider-azurerm/issues/25419).
 
+## Option 3: Sentinel playbooks on an external ASE
+
+### Why a Sentinel playbook needs a public endpoint
+
+- Microsoft Sentinel supports Standard playbooks, but not Stateless workflows, and for Standard
+  workflows with private endpoints it "requires you to define an access restriction policy";
+  without one, running them "will fail"
+  ([Supported logic app types](https://learn.microsoft.com/azure/sentinel/automation/logic-apps-playbooks#supported-logic-app-types)).
+- The Microsoft Sentinel incident trigger is a managed webhook trigger (`ApiConnectionWebhook`,
+  operation `ASI_incident_trigger_subscribe`), and Learn says managed API webhook triggers "won't
+  work because they run in the public cloud and can't call into your private network. They require
+  a public endpoint to receive calls"
+  ([Standard inbound through private endpoints](https://learn.microsoft.com/azure/logic-apps/secure-single-tenant-workflow-virtual-network-private-endpoint#considerations-for-inbound-traffic-through-private-endpoints)).
+- So internal mode cannot host a Sentinel-triggered playbook at all. Microsoft's documented answer
+  is an access restriction that keeps public access on and admits only the `AzureSentinel` service
+  tag: a rule named `SentinelAccess`, action Allow, priority 1, type Service Tag
+  ([Define an access restriction policy](https://learn.microsoft.com/azure/sentinel/automation/define-playbook-access-restrictions)).
+  That page marks "the new version of access restriction policies" as preview.
+
+### How Sentinel reaches the playbook
+
+Two hops. Sentinel's service principal (Azure Security Insights) asks ARM for the playbook
+trigger's callback URL, then posts the incident to that URL, whose host is the app's own name,
+`<app>.<ase>.p.azurewebsites.net`; that post is the hop the `AzureSentinel` access restriction
+admits. Learn does not describe this mechanism, so treat it as inferred: from the private endpoint
+requirement above, and from the actions of the
+[Microsoft Sentinel Automation Contributor](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/security#microsoft-sentinel-automation-contributor)
+role, which are exactly the trigger read, `listCallbackUrl` and run read actions on
+`Microsoft.Logic/workflows` (Consumption) and on
+`Microsoft.Web/sites/hostruntime/webhooks/api/workflows` (Standard), plus
+`Microsoft.Authorization/*/read`.
+
+### The trade-off
+
+| | Internal mode (fully private) | External mode (option 3) |
+|---|---|---|
+| Public surface | None. | One inbound address for the ASE. The NSG admits 443 from `AzureSentinel` only, each app denies everything else, and the scm sites deny all public traffic. |
+| Who can reach a playbook | Nothing outside the VNet. | Sentinel's address ranges. The `AzureSentinel` tag is not regional and is not specific to your tenant, so the call also needs the trigger's URL, which carries a shared access signature. |
+| Sentinel playbooks | Not possible: the incident trigger needs a public endpoint. | Supported, and the pattern Microsoft documents. |
+| Workspace in the perimeter | Yes. | No: Learn does not support a perimeter on a Sentinel workspace. |
+| Runtime storage, package fetch, DCE, app-to-app | Private. | Private. |
+
+### What external mode changes, and the Learn facts behind it
+
+- **ASE.** Load balancing mode `None` and `allow_new_private_endpoint_connections`. An external
+  ASE's apps "are automatically put into public DNS" and its domain suffix is
+  `<name>.p.azurewebsites.net`, so the ASE's private zone and its `@`, `*` and `*.scm` records are
+  not built. An app on an ASE v3 can only have a private endpoint once the ASE allows them.
+- **NSG.** Inbound 443 from `AzureSentinel` to the ASE subnet. Learn's service tags table lists
+  `AzureSentinel` as an inbound tag for network security group rules, and the ASE networking page
+  says app traffic rules take the ASE subnet as their destination.
+- **Access restrictions,** on both apps: public network access `Enabled`, set explicitly because
+  Learn says an unset value means disabled once the app has a private endpoint; unmatched traffic
+  denied; one Allow rule, `SentinelAccess`, priority 1, service tag `AzureSentinel`. The scm site
+  denies unmatched traffic, has no rules and does not inherit the main site's, so Sentinel's ranges
+  do not reach Kudu (`scm_ip_restriction_default_action`, see below).
+- **App-to-app call.** App 1 gets a `sites` private endpoint in the private endpoint subnet, and
+  Learn says "the access restriction rules of your app aren't evaluated for traffic through the
+  private endpoint". App 2 calls `<app 1>.<ase>.p.azurewebsites.net`, which a private zone of
+  exactly that name, linked to the VNet, resolves to the endpoint. The private endpoint subnet's
+  NSG already admits 443 from the ASE subnet. Every other name in the ASE's domain still resolves
+  through public DNS.
+- **Sentinel.** Onboarded on the workspace with `libre-devops/sentinel/azurerm`, and health
+  monitoring turned on: a diagnostic setting with all logs on the workspace's
+  `Microsoft.SecurityInsights/settings/SentinelHealth` resource, so `SentinelHealth` records every
+  automation rule run.
+- **Connection.** A V2 `azuresentinel` connection that signs in with a managed identity
+  (`parameterValueType` Alternative, Learn's shape for a single-authentication connector on
+  Standard), with an access policy for app 1's system identity, from
+  `libre-devops/api-connection/azapi` 5.1. It reaches `connections.json` through the module's
+  `managed_api_connections`, with `connectionProperties.authentication` set to the app's identity
+  and the audience `https://management.core.windows.net/`.
+- **Playbook.** A Stateful workflow, `sentinel-incident`, on app 1: the Microsoft Sentinel incident
+  trigger (`/incident-creation`), Add comment to incident (V3) (`/Incidents/Comment`, with
+  `incidentArmId` and `message`), then a row to the DCE with the app's identity, Message
+  `sentinel incident <number>`.
+- **Roles.** App 1's identity gets Microsoft Sentinel Responder on the workspace: Learn names
+  Responder for a playbook that updates incidents, and the connector reference says Reader cannot
+  add a comment. Sentinel's service principal gets Microsoft Sentinel Automation Contributor on the
+  resource group, which Learn requires before an automation rule can run a playbook there. Its
+  object id comes from an `azuread_service_principal` data source, by the application id
+  `98785600-1bb7-4fb9-b9fa-19afe2c8a360` that Learn's first-party table gives for Azure Security
+  Insights. Sentinel gets nothing else: that role already carries the Standard trigger actions, so
+  no Website Contributor or Logic Apps Standard Operator.
+- **People.** Nothing is built for them. For Standard playbooks Learn lists Logic Apps Standard
+  Operator, Developer and Contributor; Microsoft Sentinel Contributor attaches a playbook to an
+  automation rule, and Microsoft Sentinel Playbook Operator runs one by hand.
+- **Automation rule.** When an incident is created, run the playbook. Its `logicAppResourceId` is
+  the site id plus `/workflows/sentinel-incident`, the `Microsoft.Web/sites/workflows` resource in
+  the App Service REST API. Learn's automation rule reference only says "the resource id of the
+  playbook resource", and the create playbooks page says Standard playbooks "use the
+  LogicApp/Workflow naming convention". The azurerm resource rejects this id (it accepts only `Microsoft.Logic/workflows`; open
+  issue [#22381](https://github.com/hashicorp/terraform-provider-azurerm/issues/22381)), so the rule
+  comes from
+  [`terraform-azapi-sentinel-automation-rules`](https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules)
+  4.0.0, which passes the id through. That module is not on the Terraform Registry yet, so the
+  example uses its git tag.
+- **Network security perimeter.** The workspace leaves the perimeter: Learn says perimeters "aren't
+  supported for Log Analytics workspaces enabled for Microsoft Sentinel", and that analytics rules
+  are disabled on one. Learning mode is still an association, so it does not help. The DCE leaves
+  with it, because Learn says nothing about a DCE in a perimeter feeding a workspace outside it, and
+  says a perimeter blocks data leaving for services outside it. The DCE stays private on its own:
+  public network access off, and ingestion only through the private link scope. The three storage
+  accounts stay in the perimeter.
+
+### `scm_ip_restriction_default_action`
+
+The scm (Kudu) site denies all public traffic by default in external mode. Learn does not say
+whether the ARM ZipDeploy this module sends reaches Kudu through those access restrictions. If a
+live run fails the deploy with `Deny`, set `scm_ip_restriction_default_action = "Allow"`, record it
+in the run's findings, and close it again by deploying from inside the VNet through app 1's private
+endpoint: Learn says the Kudu REST API is reachable through an app's private endpoint once the scm
+name has its own DNS record ([App Service private endpoints](https://learn.microsoft.com/azure/app-service/overview-private-endpoint)).
+
+Sources:
+[Sentinel playbooks and Logic Apps](https://learn.microsoft.com/azure/sentinel/automation/logic-apps-playbooks),
+[Playbook access restrictions](https://learn.microsoft.com/azure/sentinel/automation/define-playbook-access-restrictions),
+[Playbook prerequisites and roles](https://learn.microsoft.com/azure/sentinel/automation/automate-responses-with-playbooks#prerequisites),
+[Run playbooks, Sentinel's service account](https://learn.microsoft.com/azure/sentinel/automation/run-playbooks),
+[Create playbooks (Standard naming)](https://learn.microsoft.com/azure/sentinel/automation/create-playbooks),
+[Microsoft Sentinel Automation Contributor actions](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/security#microsoft-sentinel-automation-contributor),
+[Authenticate playbooks to Sentinel](https://learn.microsoft.com/azure/sentinel/automation/authenticate-playbooks-to-sentinel),
+[Microsoft Sentinel connector reference](https://learn.microsoft.com/connectors/azuresentinel/),
+[Automation rules](https://learn.microsoft.com/azure/sentinel/automate-incident-handling-with-automation-rules),
+[Automation rules REST API](https://learn.microsoft.com/rest/api/securityinsights/automation-rules/create-or-update),
+[Web Apps, Get Workflow](https://learn.microsoft.com/rest/api/appservice/web-apps/get-workflow),
+[First-party service principals](https://learn.microsoft.com/entra/identity/monitoring-health/reference-service-principal-table),
+[Managed identity connections on Standard](https://learn.microsoft.com/azure/logic-apps/authenticate-with-managed-identity),
+[Service tags](https://learn.microsoft.com/azure/virtual-network/service-tags-overview),
+[App Service access restrictions](https://learn.microsoft.com/azure/app-service/overview-access-restrictions),
+[App Service private endpoints](https://learn.microsoft.com/azure/app-service/overview-private-endpoint),
+[ASE networking](https://learn.microsoft.com/azure/app-service/environment/networking),
+[Create an ASE (domain suffixes)](https://learn.microsoft.com/azure/app-service/environment/creation),
+[Network security perimeter, Sentinel limitations](https://learn.microsoft.com/azure/private-link/network-security-perimeter-concepts#microsoft-sentinel-limitations),
+[Sentinel prerequisites](https://learn.microsoft.com/azure/sentinel/prerequisites),
+[Azure Monitor and network security perimeters](https://learn.microsoft.com/azure/azure-monitor/fundamentals/network-security-perimeter),
+[Turn on health monitoring](https://learn.microsoft.com/azure/sentinel/enable-monitoring),
+[Logic Apps SAS in trigger URLs](https://learn.microsoft.com/azure/logic-apps/logic-apps-securing-a-logic-app#generate-a-shared-access-signature-sas-key-or-token).
+
 ## What it builds
 
 | Part | Module |
 |---|---|
 | VNet with an ASE subnet (delegated, /24) and a private endpoint subnet | `libre-devops/network/azurerm` |
-| One NSG per subnet; an optional rule for a VNet runner | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
-| Internal ASE v3, its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records | `libre-devops/app-service-environment/azurerm`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
-| One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On | `libre-devops/logic-app-standard/azurerm` |
-| Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint | `libre-devops/private-endpoint/azurerm` |
+| One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
+| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azurerm`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
+| One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
+| Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint; external mode: one `sites` endpoint for app 1 | `libre-devops/private-endpoint/azurerm` |
 | Package account with its `deployments` container | `libre-devops/storage-account/azurerm` |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
 | DCE (public access off) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter and its access logs | `libre-devops/network-security-perimeter/azurerm`, `libre-devops/diagnostic-settings/azurerm` |
-| Role grants (package writer, DCR publishers, the peer caller) | `libre-devops/role-assignment/azurerm` |
+| Role grants (package writer, DCR publishers, the peer caller); external mode: Responder for app 1, Automation Contributor for Sentinel | `libre-devops/role-assignment/azurerm` |
+| External mode: Sentinel onboarding | `libre-devops/sentinel/azurerm` |
+| External mode: Sentinel health monitoring (`SentinelHealth`) | `libre-devops/diagnostic-settings/azurerm` |
+| External mode: the V2 `azuresentinel` connection and app 1's access policy | `libre-devops/api-connection/azapi` |
+| External mode: the automation rule that runs the playbook | [`terraform-azapi-sentinel-automation-rules`](https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules) 4.0.0, by git tag |
+| External mode: Sentinel's service principal (a lookup) | `azuread_service_principal` data source |
 | The runner's IP | `libre-devops/get-ip-address/external` |
 | The workflows, one package per app | this module |
 
 App 1 runs `private-proof` (every five minutes, one row to the DCE) and `called-by-peer` (a Request
 trigger that writes a row naming its caller). App 2 runs `private-proof` and `call-peer`, which asks
-ARM for app 1's trigger callback URL with its own identity and posts to it. That URL's host is
-`<app 1>.<ase>.appserviceenvironment.net`, which the VNet-linked ASE zone resolves to the internal
-load balancer. The URL is fetched at run time, so it is never in Terraform state, and secure inputs
-and outputs keep its SAS out of run history.
+ARM for app 1's trigger callback URL with its own identity and posts to it. That URL's host is app
+1's default host name. In internal mode, `<app 1>.<ase>.appserviceenvironment.net`, which the
+VNet-linked ASE zone resolves to the internal load balancer; in external mode,
+`<app 1>.<ase>.p.azurewebsites.net`, which a VNet-linked zone of that exact name resolves to app
+1's private endpoint. The URL is fetched at run time, so it is never in Terraform state, and secure
+inputs and outputs keep its SAS out of run history.
+
+In external mode app 1 also runs `sentinel-incident`, the playbook: Sentinel incident trigger, a
+comment on the incident ("Handled by `<app 1>` on the ASE"), then a row to the DCE,
+`sentinel incident <number>`.
+
+The Sentinel resources need the `azuread` provider, with permission to read service principals in
+Microsoft Graph, for the one lookup; internal mode reads nothing from it.
 
 The workflows read the logs ingestion URI from the `LOGS_INGESTION_URI` app setting through
 `parameters.json` (`@appsetting()` is documented there), so a rebuilt DCR changes an app setting,
@@ -153,8 +350,13 @@ not the package.
 
 ## What is private, and what still needs the runner's IP
 
-- **Never public:** the apps and their scm sites (internal load balancer only), both runtime
-  accounts, the DCE, Application Insights ingestion and workspace ingestion.
+- **Never public:** both runtime accounts, the DCE, Application Insights ingestion and workspace
+  ingestion, in either mode. In internal mode, the apps and their scm sites too (internal load
+  balancer only).
+- **Public for Sentinel only (external mode):** the apps' main sites, which admit only the
+  `AzureSentinel` service tag, at the ASE subnet's NSG and in each app's access restrictions. The
+  scm sites deny every public caller. App 2 reaches app 1 through app 1's private endpoint, where
+  the access restrictions do not apply.
 - **Public for the runner only:** the package upload is a data-plane write from wherever Terraform
   runs, so with `allow_runner_ip = true` (the default) the package account admits the runner's
   egress IP: firewall default Deny, no trusted-service bypass, and a perimeter inbound rule for that
@@ -171,7 +373,16 @@ If the perimeter in Enforced mode blocks something unexpected during a live run,
 `nsp_access_mode = "Learning"`: each resource then falls back to its own firewall when no perimeter
 rule matches, and the access logs show what Enforced would have denied.
 
+The perimeter differs by mode. Internal mode associates the three storage accounts and the
+workspace with the Enforced profile, and the DCE with a second profile. External mode associates
+only the storage accounts: Learn does not support a perimeter on a Sentinel workspace, and the DCE
+leaves with it (see [Option 3](#option-3-sentinel-playbooks-on-an-external-ase)). The workspace
+then relies on its own controls: ingestion from the internet off, and queries open, as in internal
+mode.
+
 ## How to verify
+
+### Internal mode
 
 Run these from `examples/private-ase` after the apply, from the runner's IP (the perimeter admits
 nothing else to the workspace). Every command reads; none changes anything. Allow up to 30 minutes
@@ -191,7 +402,7 @@ for id in $(terraform output -json logic_app_ids | jq -r '.[]'); do
 done
 
 # 2. Rows arrived through the private DCE: a private-proof row from each app, and called-by-peer
-#    rows from app 1 whose Message is "called by <app 2>" (the app-to-app call over the ILB).
+#    rows from app 1 whose Message is "called by <app 2>" (the app-to-app call).
 az monitor log-analytics query --workspace "$ws" --output table \
   --analytics-query "LogicAppPrivateProof_CL | summarize rows = count(), last = max(TimeGenerated) by App, Workflow, Message"
 
@@ -205,7 +416,7 @@ az rest --method get \
 az storage account list --resource-group "$rg" --output table \
   --query "[].{name:name, publicNetworkAccess:publicNetworkAccess, defaultAction:networkRuleSet.defaultAction, bypass:networkRuleSet.bypass}"
 
-# 5. The ASE is internal.
+# 5. The ASE's mode: prints "Web, Publishing" for internal, "None" for external.
 az appservice ase show --name "$(terraform output -raw ase_name)" --resource-group "$rg" \
   --query "{name:name, internalLoadBalancingMode:internalLoadBalancingMode}" --output table
 
@@ -225,13 +436,99 @@ curl -s -o /dev/null -w '%{http_code}\n' \
   "https://$(terraform output -raw package_storage_account_name).blob.core.windows.net/deployments?restype=container&comp=list"
 ```
 
+### External mode
+
+Steps 1 to 4 above apply unchanged, and step 5 prints `None`. The workspace is outside the
+perimeter in this mode, so the queries work from any network that can sign in. Creating the test
+incident is a write: the caller needs Microsoft Sentinel Responder or Contributor on the workspace,
+which Learn lists for creating an incident by hand.
+
+```bash
+rg=$(terraform output -raw resource_group_name)
+ws=$(terraform output -raw workspace_guid)
+playbook=$(terraform output -raw sentinel_playbook_workflow_id)
+rule=$(terraform output -raw sentinel_automation_rule_id)
+app1=${playbook%%/workflows/*}
+wsid=${rule%%/providers/Microsoft.SecurityInsights/*}
+
+# 7. App 1's access restrictions: the main site denies by default with one Allow, SentinelAccess,
+#    priority 1, tag AzureSentinel; the scm site denies by default and does not use the main rules.
+az rest --method get --url "https://management.azure.com${app1}/config/web?api-version=2024-04-01" \
+  --query "properties.{default:ipSecurityRestrictionsDefaultAction, rules:ipSecurityRestrictions[].[name, action, tag, ipAddress, priority], scmDefault:scmIpSecurityRestrictionsDefaultAction, scmUseMain:scmIpSecurityRestrictionsUseMain}" \
+  --output json
+
+# 8. The runner cannot reach app 1's public address: the ASE subnet's NSG admits 443 only from
+#    AzureSentinel, so this times out and prints 000.
+host=$(az rest --method get --url "https://management.azure.com${app1}?api-version=2024-04-01" \
+  --query properties.defaultHostName --output tsv)
+curl -s -o /dev/null --max-time 15 -w '%{http_code}\n' "https://${host}/"
+
+# 9. Create a test incident. The automation rule runs the playbook on every new incident.
+incident=$(cat /proc/sys/kernel/random/uuid)
+az rest --method put \
+  --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/incidents/${incident}?api-version=2025-09-01" \
+  --body '{"properties": {"title": "Option 3 proof", "severity": "Informational", "status": "New"}}' \
+  --query "{number:properties.incidentNumber, created:properties.createdTimeUtc}" --output table
+
+# 10. A few minutes later: the playbook's comment on the incident, "Handled by <app 1> on the ASE".
+az rest --method get \
+  --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/incidents/${incident}/comments?api-version=2025-09-01" \
+  --query "value[].{created:properties.createdTimeUtc, message:properties.message}" --output table
+
+# 11. The playbook's row through the private DCE: Message "sentinel incident <number>".
+az monitor log-analytics query --workspace "$ws" --output table \
+  --analytics-query "LogicAppPrivateProof_CL | where Workflow == 'sentinel-incident' | project TimeGenerated, App, Message"
+
+# 12. Sentinel's own record of the automation rule run and the playbook it triggered.
+az monitor log-analytics query --workspace "$ws" --output table \
+  --analytics-query "SentinelHealth | where SentinelResourceType == 'Automation rule' | project TimeGenerated, OperationName, SentinelResourceName, Status, Description, ExtendedProperties"
+```
+
+Reading the results:
+
+- **A comment and a row:** option 3 works. Sentinel fetched the callback URL through ARM and
+  reached the playbook through the `AzureSentinel` restriction, the playbook updated the incident
+  with app 1's identity, and its row reached the workspace through the private DCE.
+- **`Access control configuration restricts Microsoft Sentinel`** in `SentinelHealth`: the
+  restriction blocked Sentinel. Learn lists this error, and its suggested action is to remove the
+  restriction; for this proof, record it as option 3 failing in this shape.
+- **`Microsoft Sentinel is missing permissions to run it`:** the Automation Contributor grant had not
+  propagated, or Sentinel's service principal was looked up wrongly.
+- **No `Automation rule run` event at all:** the rule did not fire. Learn says "When incident is
+  created" covers an incident created by hand only while the workspace is not onboarded to the
+  Microsoft Defender portal, and that incidents created by hand are not synchronised to it; it also
+  says many new customers have been onboarded to it automatically since July 2025. In that case,
+  run the playbook on the incident directly. The caller needs Microsoft Sentinel Playbook Operator
+  on the resource group, and `SentinelHealth` then logs `Playbook was triggered`:
+
+```bash
+az rest --method post \
+  --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/incidents/${incident}/runPlaybook?api-version=2025-09-01" \
+  --body "{\"logicAppsResourceId\": \"${playbook}\", \"tenantId\": \"$(az account show --query tenantId --output tsv)\"}"
+```
+
+The test incident stays in the workspace until the stack is destroyed.
+
+Sources:
+[Create incidents manually, and through the API](https://learn.microsoft.com/azure/sentinel/create-incident-manually),
+[Incidents, Create Or Update](https://learn.microsoft.com/rest/api/securityinsights/incidents/create-or-update),
+[Incident Comments, List](https://learn.microsoft.com/rest/api/securityinsights/incident-comments/list),
+[Incidents, Run Playbook](https://learn.microsoft.com/rest/api/securityinsights/incidents/run-playbook),
+[Automation rule triggers](https://learn.microsoft.com/azure/sentinel/automate-incident-handling-with-automation-rules),
+[Monitor automation health](https://learn.microsoft.com/azure/sentinel/monitor-automation-health),
+[SentinelHealth columns](https://learn.microsoft.com/azure/sentinel/health-table-reference),
+[Access restriction 403](https://learn.microsoft.com/azure/app-service/app-service-ip-restrictions).
+
 ## What only a live run proves
 
-Validated and planned against a real subscription (104 resources); never applied. These rest on
-Microsoft's documentation, not an observed run:
+Validated and planned against a real subscription on 18 December 2026: 104 resources in internal
+mode, 111 in external mode. Never applied. These rest on Microsoft's documentation, not an observed
+run.
 
-- that ARM ZipDeploy reaches the Kudu site of an app on an internal ASE, and that the apps fetch
-  the package through the blob private endpoint;
+Both modes:
+
+- that ARM ZipDeploy reaches the Kudu site of an app on an ASE, and that the apps fetch the package
+  through the blob private endpoint;
 - that the ASE builds on this subnet with default outbound access on and the NSGs in place;
 - that rows reach the workspace through the DCE and the private link scope with ingestion private
   only, and that Application Insights telemetry follows the same path;
@@ -242,25 +539,64 @@ Microsoft's documentation, not an observed run:
   workspace inside the perimeter;
 - that the subscription has Isolated v2 capacity in UK South.
 
+External mode, which a run would prove or disprove:
+
+- that Sentinel reaches a Standard playbook on an external ASE through the `AzureSentinel` NSG rule
+  and access restriction (the two-hop flow above, which is inferred);
+- that ARM ZipDeploy still works with the scm site denying all public traffic
+  (`scm_ip_restriction_default_action`);
+- that the automation rule accepts the `Microsoft.Web/sites/<app>/workflows/<name>` id and that
+  Sentinel's service principal can list its callback URL with Automation Contributor alone;
+- that the V2 `azuresentinel` connection works with the `https://management.core.windows.net/`
+  audience and an access policy for app 1's identity, and that Responder lets it add the comment;
+- that app 2 reaches app 1 through app 1's private endpoint by a zone named after app 1's host
+  name, and that the certificate for `*.<ase>.p.azurewebsites.net` is accepted there;
+- that the DCE, outside the perimeter, still takes rows only through the private link scope;
+- that an incident created through the API fires "When incident is created" on this workspace.
+
+What a run cannot prove:
+
+- that only Sentinel can reach the playbook: the `AzureSentinel` tag covers Sentinel's ranges for
+  every tenant, so the trigger URL's shared access signature is the remaining control;
+- that the scm deny holds against every deploy path, only that this module's ARM ZipDeploy does or
+  does not pass it;
+- anything about the Defender portal beyond the fallback above, or about analytics rules creating
+  incidents: the proof creates its incident by hand;
+- that the route stays supported: the access restriction page marks the new version of access
+  restriction policies as preview.
+
 <!-- BEGIN_TF_DOCS -->
 ## Example configuration
 
 ```hcl
-# Two Logic App Standard apps on an internal (ILB) App Service Environment v3, with nothing on a
-# public endpoint that does not have to be: runtime storage, the deployment package, the Azure
-# Monitor ingestion path and app-to-app calls all go through the VNet. Every supporting resource
-# comes from a libre-devops Registry module; this module (source "../../") deploys the workflows.
+# Two Logic App Standard apps on an App Service Environment v3, in one of two modes (ase_mode):
+#
+#   internal  (the default) An internal (ILB) ASE with nothing on a public endpoint that does not
+#             have to be: runtime storage, the deployment package, the Azure Monitor ingestion path
+#             and app-to-app calls all go through the VNet.
+#   external  Option 3 for Microsoft Sentinel: an external ASE whose apps answer on a public address
+#             that admits only the AzureSentinel service tag, Sentinel onboarded on the workspace,
+#             and a Sentinel incident playbook on app 1 that an automation rule runs. Runtime
+#             storage, the package fetch and the DCE stay private, and app 2 still reaches app 1
+#             privately, through app 1's own private endpoint.
+#
+# Every supporting resource comes from a libre-devops module; this module (source "../../")
+# deploys the workflows.
 #
 # COST AND TIME: read before applying. Not part of the CI self-test, on purpose.
 #   - An ASE v3 takes 2 to 4 hours to create (Microsoft Learn says "more than one hour") and over
-#     an hour to delete. A proof run, apply to destroy, is about 8 hours of wall clock.
+#     an hour to delete. A proof run, apply to destroy, is about 8 hours of wall clock. The mode is
+#     fixed when the ASE is created: switching it replaces the ASE.
 #   - An ASE v3 bills at least one Windows I1v2 instance per hour, even when it is empty; the one
 #     I1v2 plan below is that instance, so the charge is not added twice.
 #   - UK South retail prices from https://prices.azure.com/api/retail/prices on 18 Dec 2026
 #     (pay as you go, before tax): Windows I1v2 GBP 0.4308 (USD 0.565) per hour; a private
-#     endpoint GBP 0.0076 (USD 0.01) per hour, ten here; a private DNS zone GBP 0.3813
-#     (USD 0.50) per month, nine here, plus GBP 0.305 per million queries; Log Analytics ingestion
-#     GBP 2.196 per GB after the free allowance.
+#     endpoint GBP 0.0076 (USD 0.01) per hour, ten here (eleven in external mode); a private DNS
+#     zone GBP 0.3813 (USD 0.50) per month, nine here, plus GBP 0.305 per million queries; Log
+#     Analytics ingestion GBP 2.196 per GB after the free allowance.
+#   - External mode adds Microsoft Sentinel analysis at GBP 4.1023 (USD 5.38) per GB, with the
+#     first 10 GB a day free for 31 days on a newly enabled workspace (Learn), and a Standard
+#     connector action, GBP 0.0001 (USD 0.000125), for each Sentinel connector call: pennies.
 #   - An 8 hour run: about GBP 3.45 for the I1v2, GBP 0.61 for the endpoints, up to GBP 3.43 for
 #     the zones, pennies for storage, ingestion and queries: under GBP 8 (about USD 10).
 #     Forgotten for a month it is about GBP 315 for the I1v2 and GBP 55 for the endpoints.
@@ -269,9 +605,13 @@ Microsoft's documentation, not an observed run:
 #   - Destroy straight after the proof, and check that nothing is left behind.
 #
 # Read the README's "How to verify" before applying: the proof is read-only commands against
-# what this builds, not the apply succeeding. Blocks are ordered by dependency, top to bottom.
+# what this builds (and, in external mode, one test incident), not the apply succeeding. Blocks
+# are ordered by dependency, top to bottom.
 locals {
   location = "uksouth"
+
+  # external builds option 3 (see the header); internal, the default, the fully private proof.
+  external = var.ase_mode == "external"
 
   rg_name   = "rg-${var.short}-${var.loc}-${terraform.workspace}-002"
   vnet_name = "vnet-${var.short}-${var.loc}-${terraform.workspace}-002"
@@ -280,13 +620,25 @@ locals {
   nsg_ase   = "nsg-ase-${var.short}-${var.loc}-${terraform.workspace}-002"
   nsg_pep   = "nsg-pep-${var.short}-${var.loc}-${terraform.workspace}-002"
   ase_name  = "ase-${var.short}-${var.loc}-${terraform.workspace}-002"
-  ase_zone  = "${local.ase_name}.appserviceenvironment.net"
   plan_name = "asp-${var.short}-${var.loc}-${terraform.workspace}-002"
 
+  # The ASE's domain suffix, every app's default host name being <app>.<suffix>. Learn gives one per
+  # VIP type: <name>.appserviceenvironment.net for an internal ASE, <name>.p.azurewebsites.net for
+  # an external one.
+  ase_zone = local.external ? "${local.ase_name}.p.azurewebsites.net" : "${local.ase_name}.appserviceenvironment.net"
+
   # App 1 runs the scheduled proof and takes calls from app 2; app 2 runs the scheduled proof and
-  # calls app 1 over the ASE's internal load balancer.
+  # calls app 1 (over the internal load balancer, or in external mode through app 1's private
+  # endpoint). In external mode app 1 also hosts the Sentinel playbook.
   logic_app_1 = "logic-${var.short}-${var.loc}-${terraform.workspace}-11"
   logic_app_2 = "logic-${var.short}-${var.loc}-${terraform.workspace}-12"
+
+  # External mode only. App 1's default host name, which a VNet-linked zone of exactly that name
+  # points at app 1's private endpoint; the playbook workflow; and the Microsoft Sentinel
+  # connection the workflow names as its referenceName.
+  app_1_host          = "${local.logic_app_1}.${local.ase_zone}"
+  playbook_workflow   = "sentinel-incident"
+  sentinel_connection = "azuresentinel"
 
   sa_name    = "st${var.short}${var.loc}${terraform.workspace}002"
   container  = "deployments"
@@ -306,8 +658,10 @@ locals {
   proof_stream = "Custom-${local.proof_table}"
 
   # Storage (blob, file, queue, table) for the runtime and package accounts; the Azure Monitor
-  # private link scope's five (blob is shared with storage); and the ASE's own zone, which makes
-  # its apps and their scm sites resolve to the internal load balancer.
+  # private link scope's five (blob is shared with storage); and one zone in the ASE's domain.
+  # Internal mode: the ASE's own zone, which makes its apps and their scm sites resolve to the
+  # internal load balancer. External mode: an external ASE's apps are in public DNS already, so
+  # the only zone is app 1's own host name, pointing at its private endpoint for app 2's calls.
   private_dns_zones = [
     "privatelink.agentsvc.azure-automation.net",
     "privatelink.blob.core.windows.net",
@@ -317,7 +671,7 @@ locals {
     "privatelink.oms.opinsights.azure.com",
     "privatelink.queue.core.windows.net",
     "privatelink.table.core.windows.net",
-    local.ase_zone,
+    local.external ? local.app_1_host : local.ase_zone,
   ]
 
   # Logs ingestion API: <DCE logs ingestion endpoint>/dataCollectionRules/<DCR immutable id>/
@@ -405,6 +759,10 @@ module "network" {
 # ASE subnet: app traffic on 80 and 443 from the VNet (which covers app-to-app calls through the
 # internal load balancer), and the Azure Load Balancer health probe on 80, which Microsoft lists
 # as the one rule an ASE v3 needs to stay operational. An ASE v3 has no management inbound.
+#
+# External mode adds HTTPS from the AzureSentinel service tag, which Learn lists as usable in NSG
+# rules, inbound. Nothing else on the internet reaches the front ends, so the apps' own access
+# restrictions (AzureSentinel only, below) are the second layer, not the only one.
 module "nsg_ase" {
   source  = "libre-devops/nsg/azurerm"
   version = "~> 5.1"
@@ -415,7 +773,7 @@ module "nsg_ase" {
 
   name = local.nsg_ase
 
-  security_rules = {
+  security_rules = merge({
     "AllowAppTrafficFromVirtualNetwork" = {
       priority                   = 100
       direction                  = "Inbound"
@@ -436,7 +794,18 @@ module "nsg_ase" {
       source_address_prefix      = "AzureLoadBalancer"
       destination_address_prefix = local.ase_prefix
     }
-  }
+    }, local.external ? {
+    "AllowHttpsFromAzureSentinel" = {
+      priority                   = 120
+      direction                  = "Inbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_port_range          = "*"
+      destination_port_range     = "443"
+      source_address_prefix      = "AzureSentinel"
+      destination_address_prefix = local.ase_prefix
+    }
+  } : {})
 
   subnet_associations = { (local.snet_ase) = module.network.subnet_ids[local.snet_ase] }
 }
@@ -510,8 +879,11 @@ module "private_dns_zone" {
   }
 }
 
-# The internal ASE. Its apps have no public endpoint at all: they answer on the internal load
-# balancer's IP in the ASE subnet, and so do their scm (Kudu) sites.
+# The ASE. Internal mode: its apps have no public endpoint at all; they answer on the internal load
+# balancer's IP in the ASE subnet, and so do their scm (Kudu) sites. External mode (load balancing
+# mode None): the apps and scm sites answer on a public inbound address and are put into public
+# DNS by the platform, and private endpoints are allowed for apps, which Learn requires before an
+# app on an ASE v3 can have one.
 module "app_service_environment" {
   source  = "libre-devops/app-service-environment/azurerm"
   version = "~> 5.0"
@@ -521,28 +893,13 @@ module "app_service_environment" {
 
   app_service_environments = {
     (local.ase_name) = {
-      subnet_id                    = module.network.subnet_ids[local.snet_ase]
-      internal_load_balancing_mode = "Web, Publishing"
+      subnet_id                              = module.network.subnet_ids[local.snet_ase]
+      internal_load_balancing_mode           = local.external ? "None" : "Web, Publishing"
+      allow_new_private_endpoint_connections = local.external
       cluster_settings = {
         "DisableTls1.0" = "1"
       }
     }
-  }
-}
-
-# <ase>.appserviceenvironment.net resolves to the internal load balancer inside the VNet: the
-# apex, every app (*) and every scm site (*.scm).
-module "ase_dns_records" {
-  source  = "libre-devops/private-dns-records/azurerm"
-  version = "~> 5.0"
-
-  private_dns_zone_id = module.private_dns_zone.private_dns_zone_ids[local.ase_zone]
-  tags                = module.tags.tags
-
-  a_records = {
-    "@"     = { records = module.app_service_environment.internal_inbound_ip_addresses[local.ase_name] }
-    "*"     = { records = module.app_service_environment.internal_inbound_ip_addresses[local.ase_name] }
-    "*.scm" = { records = module.app_service_environment.internal_inbound_ip_addresses[local.ase_name] }
   }
 }
 
@@ -704,6 +1061,13 @@ module "monitor_private_endpoint" {
 # The HOST: one Isolated v2 plan on the ASE and two apps on it. private_storage takes each app's
 # runtime account off the public network and hands back its four storage private endpoint
 # connections. An app on an ASE takes no virtual_network_subnet_id: it is already in the VNet.
+#
+# External mode sets each app's access restrictions to Microsoft's documented playbook pattern:
+# public access on, unmatched traffic denied, and one Allow rule for the AzureSentinel service
+# tag. public_network_access is set explicitly because Learn says an unset value turns public
+# access off once the app has a private endpoint, which app 1 has in this mode. The scm site
+# denies everything public by default (scm_ip_restriction_default_action) and does not inherit the
+# main site's rules, so Sentinel's address range is not let into Kudu.
 module "logic_app_standard" {
   source  = "libre-devops/logic-app-standard/azurerm"
   version = "~> 5.1"
@@ -734,11 +1098,26 @@ module "logic_app_standard" {
         LOGS_INGESTION_URI = local.logs_ingestion_uri
       }
 
+      public_network_access = local.external ? "Enabled" : null
+
       # An Isolated v2 plan is a dedicated plan: without Always On the host idles and the
       # Recurrence triggers stop. 5.1.1 of the host module defaults this for Isolated plans;
-      # set here so 5.1.0 behaves the same.
+      # set here so 5.1.0 behaves the same. Every other key is null or empty in internal mode, so
+      # that mode plans exactly as it did before ase_mode existed.
       site_config = {
         always_on = true
+
+        ip_restriction_default_action = local.external ? "Deny" : null
+        ip_restrictions = local.external ? [{
+          name        = "SentinelAccess"
+          description = "Admits Microsoft Sentinel only: the playbook access restriction Microsoft documents."
+          action      = "Allow"
+          priority    = 1
+          service_tag = "AzureSentinel"
+        }] : []
+
+        scm_ip_restriction_default_action = local.external ? var.scm_ip_restriction_default_action : null
+        scm_use_main_ip_restriction       = local.external ? false : null
       }
     }
   }
@@ -769,6 +1148,54 @@ module "storage_private_endpoints" {
       auto_dns_zone_group        = true
       private_service_connection = connection
     }
+  }
+}
+
+# External mode only: a private endpoint for app 1 (the sites sub-resource), which Learn allows on
+# an ASE v3 once the ASE allows new private endpoint connections. Access restrictions are not
+# evaluated for traffic through a private endpoint, so app 2's call reaches app 1 here although
+# app 1's public address admits only Sentinel. No zone group: Learn documents the
+# privatelink.azurewebsites.net zone for the multitenant service's names, and nothing for an ASE
+# app's, so the record goes in a zone named after app 1's own host name instead (below).
+module "app_1_private_endpoint" {
+  source  = "libre-devops/private-endpoint/azurerm"
+  version = "~> 5.1"
+  count   = local.external ? 1 : 0
+
+  resource_group_id = module.rg.ids[local.rg_name]
+  location          = local.location
+  tags              = module.tags.tags
+
+  private_endpoints = {
+    "app-1-sites" = {
+      subnet_id           = module.network.subnet_ids[local.snet_pep]
+      dns_zone_group_mode = "none"
+      private_service_connection = {
+        private_connection_resource_id = module.logic_app_standard.logic_app_ids[local.logic_app_1]
+        subresource_names              = ["sites"]
+      }
+    }
+  }
+}
+
+# The records in the ASE-domain zone. Internal mode: <ase>.appserviceenvironment.net resolves to
+# the internal load balancer inside the VNet, for the apex, every app (*) and every scm site
+# (*.scm). External mode: the zone is app 1's own host name, <app 1>.<ase>.p.azurewebsites.net,
+# and its apex points at app 1's private endpoint, so app 2's call to app 1 stays in the VNet
+# while every other name in the ASE's domain still resolves through public DNS.
+module "ase_dns_records" {
+  source  = "libre-devops/private-dns-records/azurerm"
+  version = "~> 5.0"
+
+  private_dns_zone_id = module.private_dns_zone.private_dns_zone_ids[local.external ? local.app_1_host : local.ase_zone]
+  tags                = module.tags.tags
+
+  a_records = local.external ? {
+    "@" = { records = [module.app_1_private_endpoint[0].private_ip_addresses["app-1-sites"]] }
+    } : {
+    "@"     = { records = module.app_service_environment.internal_inbound_ip_addresses[local.ase_name] }
+    "*"     = { records = module.app_service_environment.internal_inbound_ip_addresses[local.ase_name] }
+    "*.scm" = { records = module.app_service_environment.internal_inbound_ip_addresses[local.ase_name] }
   }
 }
 
@@ -834,6 +1261,14 @@ module "package_private_endpoint" {
 # Two profiles, not one: under Enforced, a resource whose public network access is Disabled still
 # admits what its profile's rules allow. Putting the runtime accounts and the DCE in the runner's
 # profile would open them to the runner's IP, so they sit in a profile with no rules at all.
+#
+# External mode keeps the workspace and the DCE out. Learn says network security perimeters are
+# not supported for a workspace enabled for Microsoft Sentinel (analytics rules are disabled),
+# and Learning mode is still an association, so it does not help. The DCE leaves with its
+# workspace: Learn documents nothing about a DCE in a perimeter feeding a workspace outside it,
+# and says the perimeter blocks data leaving for resources outside it. The DCE stays private on
+# its own: public network access off, ingestion only through the private link scope. The three
+# storage accounts stay in the perimeter in both modes.
 module "nsp" {
   source  = "libre-devops/network-security-perimeter/azurerm"
   version = "~> 5.0"
@@ -845,7 +1280,8 @@ module "nsp" {
   network_security_perimeters = {
     (local.nsp_name) = {
       profiles = {
-        # The package account (upload) and the workspace (verification queries) admit the runner.
+        # The package account (upload) and, in internal mode, the workspace (verification queries)
+        # admit the runner.
         "runner" = {
           access_rules = var.allow_runner_ip ? {
             "allow-runner-inbound" = {
@@ -853,10 +1289,10 @@ module "nsp" {
               address_prefixes = ["${module.runner_ip.public_ip_address}/32"]
             }
           } : {}
-          associations = {
-            "package"   = { resource_id = module.package_storage.ids[local.sa_name], access_mode = var.nsp_access_mode }
-            "workspace" = { resource_id = module.log_analytics.workspace_ids[local.law_name], access_mode = var.nsp_access_mode }
-          }
+          associations = merge(
+            { "package" = { resource_id = module.package_storage.ids[local.sa_name], access_mode = var.nsp_access_mode } },
+            local.external ? {} : { "workspace" = { resource_id = module.log_analytics.workspace_ids[local.law_name], access_mode = var.nsp_access_mode } },
+          )
         }
 
         # Private endpoints only.
@@ -866,7 +1302,7 @@ module "nsp" {
               resource_id = module.logic_app_standard.storage_account_ids[app]
               access_mode = var.nsp_access_mode
             } },
-            { "dce" = { resource_id = module.data_collection.data_collection_endpoint_ids[local.dce_name], access_mode = var.nsp_access_mode } },
+            local.external ? {} : { "dce" = { resource_id = module.data_collection.data_collection_endpoint_ids[local.dce_name], access_mode = var.nsp_access_mode } },
           )
         }
       }
@@ -956,8 +1392,106 @@ resource "time_sleep" "package_writer" {
   ]
 }
 
-# The CONTENT for app 1: the scheduled proof, and the workflow app 2 calls over the internal load
-# balancer. Each app's package gets its own blob prefix (and local zip path).
+# EXTERNAL MODE ONLY, from here to the playbook wiring at the end: Microsoft Sentinel on the
+# workspace, its health records, the connection the playbook uses, and the role grants.
+#
+# Sentinel on the existing workspace. Its onboarding_id carries the onboarding (and a short settle
+# delay) to everything below that needs Sentinel present.
+module "sentinel" {
+  source  = "libre-devops/sentinel/azurerm"
+  version = "~> 5.0"
+  count   = local.external ? 1 : 0
+
+  workspace_id = module.log_analytics.workspace_ids[local.law_name]
+}
+
+# Health monitoring, so SentinelHealth records each automation rule run and each playbook it
+# triggers. Learn documents it as diagnostic settings; the target is the workspace's SentinelHealth
+# settings resource, read here from the onboarding id so it waits for Sentinel. Diagnostic data
+# reaches the workspace over Microsoft's own channel, which the private link scope's PrivateOnly
+# ingestion does not govern.
+module "sentinel_health" {
+  source  = "libre-devops/diagnostic-settings/azurerm"
+  version = "~> 5.1"
+  count   = local.external ? 1 : 0
+
+  log_analytics_workspace_id = module.log_analytics.workspace_ids[local.law_name]
+
+  diagnostic_settings = {
+    "sentinel-health" = {
+      name               = "sentinel-health"
+      target_resource_id = "${regex("(?i)^(.*)/providers/Microsoft\\.SecurityInsights/onboardingStates/[^/]+$", module.sentinel[0].onboarding_id)[0]}/providers/Microsoft.SecurityInsights/settings/SentinelHealth"
+      enable_all_metrics = false
+    }
+  }
+}
+
+# Microsoft Sentinel's own service principal, Azure Security Insights, looked up by the
+# application id Learn lists in its first-party service principal table. Automation rules run
+# playbooks as this principal.
+data "azuread_service_principal" "sentinel" {
+  count     = local.external ? 1 : 0
+  client_id = "98785600-1bb7-4fb9-b9fa-19afe2c8a360"
+}
+
+# The playbook's connection to Microsoft Sentinel: a V2 (Logic App Standard) azuresentinel
+# connection that signs in with a managed identity (parameterValueType Alternative, Learn's shape
+# for a single-authentication connector on Standard), and an access policy that lets app 1's
+# system identity use it. Managed connectors run in Microsoft's multitenant connector service, so
+# app 1 reaches it outbound on the public network; only the inbound side is restricted here.
+module "sentinel_connection" {
+  source  = "libre-devops/api-connection/azapi"
+  version = "~> 5.1"
+  count   = local.external ? 1 : 0
+
+  resource_group_id = module.rg.ids[local.rg_name]
+  location          = local.location
+  tags              = module.tags.tags
+
+  api_connections = {
+    (local.sentinel_connection) = {
+      managed_api_name     = "azuresentinel"
+      kind                 = "V2"
+      use_managed_identity = true
+      access_policies = {
+        (local.logic_app_1) = { object_id = module.logic_app_standard.identity_principal_ids[local.logic_app_1].system_assigned }
+      }
+    }
+  }
+}
+
+# What external mode grants:
+#   - app 1's identity: Microsoft Sentinel Responder on the workspace, the role Learn names for a
+#     playbook that updates incidents (a comment is a write); Reader cannot comment;
+#   - Sentinel's service principal: Microsoft Sentinel Automation Contributor on the resource group
+#     that holds the playbook, which Learn requires before an automation rule can run it. The role
+#     already carries the trigger read and listCallbackUrl actions on
+#     Microsoft.Web/sites/hostruntime, so Sentinel gets no other role on the apps.
+module "sentinel_roles" {
+  source  = "libre-devops/role-assignment/azurerm"
+  version = "~> 5.0"
+  count   = local.external ? 1 : 0
+
+  role_assignments = {
+    "playbook-responder" = {
+      scope          = module.log_analytics.workspace_ids[local.law_name]
+      principal_ids  = [module.logic_app_standard.identity_principal_ids[local.logic_app_1].system_assigned]
+      role_names     = ["Microsoft Sentinel Responder"]
+      principal_type = "ServicePrincipal"
+    }
+    "sentinel-runs-playbooks" = {
+      scope          = module.rg.ids[local.rg_name]
+      principal_ids  = [data.azuread_service_principal.sentinel[0].object_id]
+      role_names     = ["Microsoft Sentinel Automation Contributor"]
+      principal_type = "ServicePrincipal"
+    }
+  }
+}
+
+# The CONTENT for app 1: the scheduled proof, and the workflow app 2 calls (over the internal load
+# balancer, or in external mode through app 1's private endpoint). External mode adds the Sentinel
+# playbook, a Stateful workflow (Sentinel does not run Stateless ones), and its connection. Each
+# app's package gets its own blob prefix (and local zip path).
 module "logic_app_1_workflows" {
   source = "../../"
 
@@ -971,19 +1505,39 @@ module "logic_app_1_workflows" {
 
   extra_files = { "parameters.json" = local.parameters_json }
 
-  workflows = {
+  # External mode: the Sentinel connection in connections.json. The connection's own sign-in to the
+  # Microsoft Sentinel API (connectionProperties.authentication) uses the app's system identity
+  # with the Azure Resource Manager audience the workflow designer writes for this connector.
+  managed_api_connections = local.external ? {
+    for k, c in module.sentinel_connection[0].standard_managed_api_connections : k => merge(c, {
+      target_audience = "https://management.core.windows.net/"
+    })
+  } : {}
+
+  workflows = merge({
     "private-proof" = {
       definition = templatefile("${path.module}/templates/private-proof.json.tftpl", { app_name = local.logic_app_1 })
     }
     "called-by-peer" = {
-      definition = templatefile("${path.module}/templates/called-by-peer.json.tftpl", { app_name = local.logic_app_1 })
+      definition = templatefile("${path.module}/templates/called-by-peer.json.tftpl", {
+        app_name     = local.logic_app_1
+        inbound_path = local.external ? "this app's private endpoint" : "the internal load balancer"
+      })
     }
-  }
+    }, local.external ? {
+    (local.playbook_workflow) = {
+      definition = templatefile("${path.module}/templates/sentinel-incident.json.tftpl", {
+        app_name        = local.logic_app_1
+        connection_name = local.sentinel_connection
+      })
+    }
+  } : {})
 }
 
 # The CONTENT for app 2: the scheduled proof, and the workflow that calls app 1. The callback URL
 # is fetched from ARM at run time with app 2's identity, so it never sits in Terraform state; only
-# app 1's resource id goes into the template.
+# app 1's resource id goes into the template. The action's name and description say which path
+# the call takes in each mode.
 module "logic_app_2_workflows" {
   source = "../../"
 
@@ -1008,7 +1562,53 @@ module "logic_app_2_workflows" {
         peer_workflow   = "called-by-peer"
         peer_trigger    = "manual"
         web_api_version = var.web_api_version
+        call_action     = local.external ? "Call_peer_over_its_private_endpoint" : "Call_peer_over_the_ILB"
+        callback_host   = local.external ? "<app>.<ase>.p.azurewebsites.net" : "<app>.<ase>.appserviceenvironment.net"
+        call_route      = local.external ? "a VNet-linked zone of exactly that name resolves to app 1's private endpoint, where app 1's access restrictions do not apply" : "the VNet-linked ASE zone resolves to the internal load balancer"
       })
+    }
+  }
+}
+
+# EXTERNAL MODE ONLY: the automation rule. A new role assignment takes a while to take effect, and
+# the rule should name a playbook that already exists, so the rule reads the playbook's id through
+# this resource, which waits for both grants, the deployed package and three minutes.
+resource "time_sleep" "sentinel_roles" {
+  count           = local.external ? 1 : 0
+  create_duration = "180s"
+
+  triggers = {
+    playbook_id = "${module.logic_app_standard.logic_app_ids[local.logic_app_1]}/workflows/${local.playbook_workflow}"
+  }
+
+  depends_on = [
+    module.sentinel_roles,
+    module.logic_app_1_workflows,
+  ]
+}
+
+# Every new incident runs the playbook. A Standard playbook is a workflow inside a site, so its id
+# is the site id plus /workflows/<name> (the Microsoft.Web/sites/workflows type). The azurerm
+# automation rule resource accepts only Microsoft.Logic/workflows ids (Consumption; open issue
+# hashicorp/terraform-provider-azurerm#22381), so this is the azapi module, which passes the id
+# through as logicAppResourceId. It is not on the Terraform Registry yet, hence the git source
+# pinned to its 4.0.0 tag.
+module "automation_rule" {
+  source = "git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git?ref=4.0.0"
+  count  = local.external ? 1 : 0
+
+  workspace_id           = module.log_analytics.workspace_ids[local.law_name]
+  sentinel_onboarding_id = module.sentinel[0].onboarding_id
+
+  automation_rules = {
+    "run-sentinel-incident-playbook" = {
+      display_name = "Run ${local.playbook_workflow} on ${local.logic_app_1}"
+      order        = 1
+      run_playbook_actions = [{
+        order                 = 1
+        logic_app_resource_id = time_sleep.sentinel_roles[0].triggers.playbook_id
+        tenant_id             = data.azurerm_client_config.current.tenant_id
+      }]
     }
   }
 }
@@ -1020,6 +1620,7 @@ module "logic_app_2_workflows" {
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.17.0, < 2.0.0 |
 | <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) | >= 2.5.0, < 3.0.0 |
+| <a name="requirement_azuread"></a> [azuread](#requirement\_azuread) | >= 3.0.0, < 4.0.0 |
 | <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 | <a name="requirement_time"></a> [time](#requirement\_time) | >= 0.11.0, < 1.0.0 |
 
@@ -1027,6 +1628,7 @@ module "logic_app_2_workflows" {
 
 | Name | Version |
 | ---- | ------- |
+| <a name="provider_azuread"></a> [azuread](#provider\_azuread) | >= 3.0.0, < 4.0.0 |
 | <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 5.0.0, < 6.0.0 |
 | <a name="provider_time"></a> [time](#provider\_time) | >= 0.11.0, < 1.0.0 |
 
@@ -1034,10 +1636,12 @@ module "logic_app_2_workflows" {
 
 | Name | Source | Version |
 | ---- | ------ | ------- |
+| <a name="module_app_1_private_endpoint"></a> [app\_1\_private\_endpoint](#module\_app\_1\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_app_roles"></a> [app\_roles](#module\_app\_roles) | libre-devops/role-assignment/azurerm | ~> 5.0 |
 | <a name="module_app_service_environment"></a> [app\_service\_environment](#module\_app\_service\_environment) | libre-devops/app-service-environment/azurerm | ~> 5.0 |
 | <a name="module_application_insights"></a> [application\_insights](#module\_application\_insights) | libre-devops/application-insights/azurerm | ~> 5.1 |
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
+| <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
 | <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azurerm | ~> 5.0 |
 | <a name="module_log_analytics"></a> [log\_analytics](#module\_log\_analytics) | libre-devops/log-analytics-workspace/azurerm | ~> 5.1 |
 | <a name="module_logic_app_1_workflows"></a> [logic\_app\_1\_workflows](#module\_logic\_app\_1\_workflows) | ../../ | n/a |
@@ -1057,6 +1661,10 @@ module "logic_app_2_workflows" {
 | <a name="module_private_dns_zone"></a> [private\_dns\_zone](#module\_private\_dns\_zone) | libre-devops/private-dns-zone/azurerm | ~> 5.2 |
 | <a name="module_rg"></a> [rg](#module\_rg) | libre-devops/rg/azurerm | ~> 5.0 |
 | <a name="module_runner_ip"></a> [runner\_ip](#module\_runner\_ip) | libre-devops/get-ip-address/external | ~> 4.0 |
+| <a name="module_sentinel"></a> [sentinel](#module\_sentinel) | libre-devops/sentinel/azurerm | ~> 5.0 |
+| <a name="module_sentinel_connection"></a> [sentinel\_connection](#module\_sentinel\_connection) | libre-devops/api-connection/azapi | ~> 5.1 |
+| <a name="module_sentinel_health"></a> [sentinel\_health](#module\_sentinel\_health) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
+| <a name="module_sentinel_roles"></a> [sentinel\_roles](#module\_sentinel\_roles) | libre-devops/role-assignment/azurerm | ~> 5.0 |
 | <a name="module_storage_private_endpoints"></a> [storage\_private\_endpoints](#module\_storage\_private\_endpoints) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_tags"></a> [tags](#module\_tags) | libre-devops/tags/azurerm | ~> 4.0 |
 
@@ -1065,18 +1673,22 @@ module "logic_app_2_workflows" {
 | Name | Type |
 | ---- | ---- |
 | [time_sleep.package_writer](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
+| [time_sleep.sentinel_roles](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
+| [azuread_service_principal.sentinel](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/data-sources/service_principal) | data source |
 | [azurerm_client_config.current](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/client_config) | data source |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_allow_runner_ip"></a> [allow\_runner\_ip](#input\_allow\_runner\_ip) | Let the public IP of whatever runs Terraform reach the package account (firewall ip\_rules and a network security perimeter inbound rule) and the workspace (perimeter inbound rule, for the verification queries). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, the perimeter has no inbound rule, and the runner reaches the package through its private endpoint (see runner\_address\_prefixes). | `bool` | `true` | no |
+| <a name="input_allow_runner_ip"></a> [allow\_runner\_ip](#input\_allow\_runner\_ip) | Let the public IP of whatever runs Terraform reach the package account (firewall ip\_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase\_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, the perimeter has no inbound rule, and the runner reaches the package through its private endpoint (see runner\_address\_prefixes). | `bool` | `true` | no |
+| <a name="input_ase_mode"></a> [ase\_mode](#input\_ase\_mode) | What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table. | `string` | `"internal"` | no |
 | <a name="input_deployed_branch"></a> [deployed\_branch](#input\_deployed\_branch) | Branch this was deployed from, for the tag module. | `string` | `"local"` | no |
 | <a name="input_deployed_repo"></a> [deployed\_repo](#input\_deployed\_repo) | Repository this was deployed from, for the tag module. | `string` | `"terraform-azapi-logic-app-standard-workflows"` | no |
 | <a name="input_loc"></a> [loc](#input\_loc) | Short region code used in resource names. | `string` | `"uks"` | no |
 | <a name="input_nsp_access_mode"></a> [nsp\_access\_mode](#input\_nsp\_access\_mode) | Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, for a live run that Enforced blocks unexpectedly. Private endpoint traffic is not subject to the perimeter in either mode. | `string` | `"Enforced"` | no |
 | <a name="input_runner_address_prefixes"></a> [runner\_address\_prefixes](#input\_runner\_address\_prefixes) | Address prefixes of a self-hosted runner inside the VNet or a peered one, allowed through the private endpoint subnet's NSG on 443 to upload the package. Use with allow\_runner\_ip = false; the runner's network also needs the privatelink.blob.core.windows.net zone. | `list(string)` | `[]` | no |
+| <a name="input_scm_ip_restriction_default_action"></a> [scm\_ip\_restriction\_default\_action](#input\_scm\_ip\_restriction\_default\_action) | External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if a live run fails the deploy with Deny, set Allow and say so in the run's findings. Internal mode leaves the scm site alone: it is on the internal load balancer. | `string` | `"Deny"` | no |
 | <a name="input_short"></a> [short](#input\_short) | Short organisation prefix used in resource names. | `string` | `"ldo"` | no |
 | <a name="input_web_api_version"></a> [web\_api\_version](#input\_web\_api\_version) | Microsoft.Web api-version app 2's workflow uses for the listCallbackUrl call to ARM. | `string` | `"2024-04-01"` | no |
 
@@ -1084,8 +1696,8 @@ module "logic_app_2_workflows" {
 
 | Name | Description |
 | ---- | ----------- |
-| <a name="output_ase_name"></a> [ase\_name](#output\_ase\_name) | The internal App Service Environment v3. |
-| <a name="output_ase_zone"></a> [ase\_zone](#output\_ase\_zone) | The ASE's private DNS zone: every app answers on <app>.<this>, and its scm site on <app>.scm.<this>. |
+| <a name="output_ase_name"></a> [ase\_name](#output\_ase\_name) | The App Service Environment v3: internal in internal mode, external in external mode. |
+| <a name="output_ase_zone"></a> [ase\_zone](#output\_ase\_zone) | The ASE's domain suffix: every app answers on <app>.<this>, and its scm site on <app>.scm.<this>. Internal mode: <ase>.appserviceenvironment.net, a VNet-linked private zone. External mode: <ase>.p.azurewebsites.net in public DNS, plus a private zone for app 1's host name alone. |
 | <a name="output_data_collection_endpoint_id"></a> [data\_collection\_endpoint\_id](#output\_data\_collection\_endpoint\_id) | The DCE the workflows post to; its public network access is disabled. |
 | <a name="output_deployment_ids"></a> [deployment\_ids](#output\_deployment\_ids) | Map of app name to its ZipDeploy deployment record id: GET it through ARM to read the status (4 is success). |
 | <a name="output_logic_app_ids"></a> [logic\_app\_ids](#output\_logic\_app\_ids) | Map of app name to its resource id. |
@@ -1093,5 +1705,8 @@ module "logic_app_2_workflows" {
 | <a name="output_package_sha256"></a> [package\_sha256](#output\_package\_sha256) | Map of app name to its deployed package hash: the promotion and rollback record. |
 | <a name="output_package_storage_account_name"></a> [package\_storage\_account\_name](#output\_package\_storage\_account\_name) | The deployment package account: public only for the runner's IP, or not at all with allow\_runner\_ip = false. |
 | <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | The resource group holding everything this example builds. |
+| <a name="output_sentinel_automation_rule_id"></a> [sentinel\_automation\_rule\_id](#output\_sentinel\_automation\_rule\_id) | External mode: the automation rule that runs the playbook on every new incident; the workspace id is everything before /providers/Microsoft.SecurityInsights. Null in internal mode. |
+| <a name="output_sentinel_connection_id"></a> [sentinel\_connection\_id](#output\_sentinel\_connection\_id) | External mode: the V2 azuresentinel connection the playbook uses. Null in internal mode. |
+| <a name="output_sentinel_playbook_workflow_id"></a> [sentinel\_playbook\_workflow\_id](#output\_sentinel\_playbook\_workflow\_id) | External mode: the playbook, app 1's sentinel-incident workflow (site id plus /workflows/<name>), as the automation rule names it. Null in internal mode. |
 | <a name="output_workspace_guid"></a> [workspace\_guid](#output\_workspace\_guid) | The Log Analytics workspace (customer) id, for az monitor log-analytics query. |
 <!-- END_TF_DOCS -->

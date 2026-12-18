@@ -1,0 +1,73 @@
+{
+    "definition": {
+        "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+        "contentVersion": "1.0.0.0",
+        "triggers": {
+            "Microsoft_Sentinel_incident": {
+                "description": "The Microsoft Sentinel incident trigger (operation ASI_incident_trigger_subscribe, a managed webhook trigger). An automation rule runs it when an incident is created; Sentinel calls this app's public address, which admits only the AzureSentinel service tag. The connection is the V2 azuresentinel connection named in connections.json.",
+                "type": "ApiConnectionWebhook",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "referenceName": "${connection_name}"
+                        }
+                    },
+                    "body": {
+                        "callback_url": "@{listCallbackUrl()}"
+                    },
+                    "path": "/incident-creation"
+                }
+            }
+        },
+        "actions": {
+            "Add_comment_to_incident": {
+                "description": "Add comment to incident (V3), operation AddIncidentComment_v3. The connection signs in as this app's system identity, which holds Microsoft Sentinel Responder on the workspace.",
+                "type": "ApiConnection",
+                "inputs": {
+                    "host": {
+                        "connection": {
+                            "referenceName": "${connection_name}"
+                        }
+                    },
+                    "method": "post",
+                    "path": "/Incidents/Comment",
+                    "body": {
+                        "incidentArmId": "@triggerBody()?['object']?['id']",
+                        "message": "<p>Handled by ${app_name} on the ASE</p>"
+                    }
+                },
+                "runAfter": {}
+            },
+            "Send_incident_row_to_DCE": {
+                "description": "Records the run through the private DCE, as the other workflows do: a row whose Message names the incident number is the evidence that the playbook ran on the ASE and still reached Azure Monitor privately.",
+                "type": "Http",
+                "inputs": {
+                    "method": "POST",
+                    "uri": "@parameters('logs_ingestion_uri')",
+                    "headers": {
+                        "Content-Type": "application/json"
+                    },
+                    "body": [
+                        {
+                            "TimeGenerated": "@{utcNow()}",
+                            "App": "${app_name}",
+                            "Workflow": "@{workflow().name}",
+                            "Message": "sentinel incident @{triggerBody()?['object']?['properties']?['incidentNumber']}"
+                        }
+                    ],
+                    "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "audience": "https://monitor.azure.com"
+                    }
+                },
+                "runAfter": {
+                    "Add_comment_to_incident": [
+                        "Succeeded"
+                    ]
+                }
+            }
+        },
+        "outputs": {}
+    },
+    "kind": "Stateful"
+}

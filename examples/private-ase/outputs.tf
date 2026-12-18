@@ -1,10 +1,10 @@
 output "ase_name" {
-  description = "The internal App Service Environment v3."
+  description = "The App Service Environment v3: internal in internal mode, external in external mode."
   value       = local.ase_name
 }
 
 output "ase_zone" {
-  description = "The ASE's private DNS zone: every app answers on <app>.<this>, and its scm site on <app>.scm.<this>."
+  description = "The ASE's domain suffix: every app answers on <app>.<this>, and its scm site on <app>.scm.<this>. Internal mode: <ase>.appserviceenvironment.net, a VNet-linked private zone. External mode: <ase>.p.azurewebsites.net in public DNS, plus a private zone for app 1's host name alone."
   value       = local.ase_zone
 }
 
@@ -52,4 +52,19 @@ output "resource_group_name" {
 output "workspace_guid" {
   description = "The Log Analytics workspace (customer) id, for az monitor log-analytics query."
   value       = module.log_analytics.workspace_guids[local.law_name]
+}
+
+output "sentinel_automation_rule_id" {
+  description = "External mode: the automation rule that runs the playbook on every new incident; the workspace id is everything before /providers/Microsoft.SecurityInsights. Null in internal mode."
+  value       = local.external ? module.automation_rule[0].automation_rule_ids["run-sentinel-incident-playbook"] : null
+}
+
+output "sentinel_connection_id" {
+  description = "External mode: the V2 azuresentinel connection the playbook uses. Null in internal mode."
+  value       = local.external ? module.sentinel_connection[0].api_connection_ids[local.sentinel_connection] : null
+}
+
+output "sentinel_playbook_workflow_id" {
+  description = "External mode: the playbook, app 1's sentinel-incident workflow (site id plus /workflows/<name>), as the automation rule names it. Null in internal mode."
+  value       = local.external ? time_sleep.sentinel_roles[0].triggers.playbook_id : null
 }

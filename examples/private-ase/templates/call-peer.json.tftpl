@@ -32,8 +32,8 @@
                 },
                 "runAfter": {}
             },
-            "Call_peer_over_the_ILB": {
-                "description": "The callback URL's host is <app>.<ase>.appserviceenvironment.net, which the VNet-linked ASE zone resolves to the internal load balancer. Secure inputs keep the SAS out of run history.",
+            "${call_action}": {
+                "description": "The callback URL's host is ${callback_host}, which ${call_route}. Secure inputs keep the SAS out of run history.",
                 "type": "Http",
                 "inputs": {
                     "method": "POST",
