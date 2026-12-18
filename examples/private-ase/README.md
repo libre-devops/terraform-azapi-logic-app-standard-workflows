@@ -42,8 +42,10 @@ environment replaces the ASE: hours to delete and hours to create. Pick the mode
 
 Read this before applying.
 
-- **Time.** An ASE v3 takes 2 to 4 hours to create (Microsoft Learn says "more than one hour") and
-  over an hour to delete. A proof run, apply to destroy, is about 8 hours of wall clock.
+- **Time.** Microsoft Learn says an ASE v3 usually takes about an hour to create, and several
+  hours when zone redundant or under regional demand. It publishes no figure for a delete. In the
+  first live run (UK South, 18 December 2026) the ASE took 10.5 minutes to create and the whole
+  apply 30 minutes, while the ASE delete ran for over 2 hours. Budget the delete, not the build.
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices from the
@@ -309,7 +311,7 @@ Sources:
 
 | Part | Module |
 |---|---|
-| VNet with an ASE subnet (delegated, /24) and a private endpoint subnet | `libre-devops/network/azurerm` |
+| VNet with an ASE subnet (delegated, /24) and a private endpoint subnet, both private subnets (no default outbound access) | `libre-devops/network/azurerm` |
 | One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
 | ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azurerm`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
 | One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
@@ -733,15 +735,14 @@ module "network" {
 
   subnets = {
     # The ASE's own subnet: delegated, nothing else in it, /24 as Microsoft recommends. The apps'
-    # inbound (the internal load balancer) and outbound traffic both start here. Microsoft
-    # documents no requirement either way on default outbound access for an ASE v3 subnet (the
-    # ASE has its own worker outbound addresses), so it stays on rather than test an untried
-    # combination in a multi-hour apply. A real deployment adds a NAT gateway or a route to a
-    # firewall, which the ASE supports without restriction.
+    # inbound (the internal load balancer) and outbound traffic both start here. A private subnet,
+    # the network module's default (no default outbound access, which Azure is retiring). Learn
+    # says the setting does not apply to a subnet delegated to a PaaS service, whose outbound the
+    # service manages, so the ASE keeps its own outbound addresses either way. An estate fixes
+    # them with a NAT gateway or a route to a firewall, both supported on an ASE v3 subnet.
     (local.snet_ase) = {
-      address_prefixes                = [local.ase_prefix]
-      delegations                     = ["Microsoft.Web/hostingEnvironments"]
-      default_outbound_access_enabled = true
+      address_prefixes = [local.ase_prefix]
+      delegations      = ["Microsoft.Web/hostingEnvironments"]
     }
 
     # Every private endpoint: runtime storage, the package account and the Azure Monitor private
@@ -752,6 +753,7 @@ module "network" {
     }
   }
 }
+
 
 # One NSG per subnet. The nsg module adds a deny-all inbound at priority 4096 and leaves outbound
 # open, so only the allows below let traffic in.

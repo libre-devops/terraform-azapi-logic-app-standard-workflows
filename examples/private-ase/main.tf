@@ -162,15 +162,14 @@ module "network" {
 
   subnets = {
     # The ASE's own subnet: delegated, nothing else in it, /24 as Microsoft recommends. The apps'
-    # inbound (the internal load balancer) and outbound traffic both start here. Microsoft
-    # documents no requirement either way on default outbound access for an ASE v3 subnet (the
-    # ASE has its own worker outbound addresses), so it stays on rather than test an untried
-    # combination in a multi-hour apply. A real deployment adds a NAT gateway or a route to a
-    # firewall, which the ASE supports without restriction.
+    # inbound (the internal load balancer) and outbound traffic both start here. A private subnet,
+    # the network module's default (no default outbound access, which Azure is retiring). Learn
+    # says the setting does not apply to a subnet delegated to a PaaS service, whose outbound the
+    # service manages, so the ASE keeps its own outbound addresses either way. An estate fixes
+    # them with a NAT gateway or a route to a firewall, both supported on an ASE v3 subnet.
     (local.snet_ase) = {
-      address_prefixes                = [local.ase_prefix]
-      delegations                     = ["Microsoft.Web/hostingEnvironments"]
-      default_outbound_access_enabled = true
+      address_prefixes = [local.ase_prefix]
+      delegations      = ["Microsoft.Web/hostingEnvironments"]
     }
 
     # Every private endpoint: runtime storage, the package account and the Azure Monitor private
@@ -181,6 +180,7 @@ module "network" {
     }
   }
 }
+
 
 # One NSG per subnet. The nsg module adds a deny-all inbound at priority 4096 and leaves outbound
 # open, so only the allows below let traffic in.

@@ -42,8 +42,10 @@ environment replaces the ASE: hours to delete and hours to create. Pick the mode
 
 Read this before applying.
 
-- **Time.** An ASE v3 takes 2 to 4 hours to create (Microsoft Learn says "more than one hour") and
-  over an hour to delete. A proof run, apply to destroy, is about 8 hours of wall clock.
+- **Time.** Microsoft Learn says an ASE v3 usually takes about an hour to create, and several
+  hours when zone redundant or under regional demand. It publishes no figure for a delete. In the
+  first live run (UK South, 18 December 2026) the ASE took 10.5 minutes to create and the whole
+  apply 30 minutes, while the ASE delete ran for over 2 hours. Budget the delete, not the build.
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices from the
@@ -309,7 +311,7 @@ Sources:
 
 | Part | Module |
 |---|---|
-| VNet with an ASE subnet (delegated, /24) and a private endpoint subnet | `libre-devops/network/azurerm` |
+| VNet with an ASE subnet (delegated, /24) and a private endpoint subnet, both private subnets (no default outbound access) | `libre-devops/network/azurerm` |
 | One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
 | ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azurerm`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
 | One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
