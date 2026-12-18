@@ -25,6 +25,11 @@ output "workflow_names" {
 }
 
 output "deployment_id" {
-  description = "Resource id of the ZipDeploy extension deployment."
-  value       = azapi_resource.deploy.id
+  description = "Resource id of the ZipDeploy extension the deployment is sent to."
+  value       = azapi_resource_action.deploy.resource_id
+}
+
+output "deployment_status" {
+  description = "The Kudu deployment record from the last ZipDeploy: provisioningState, status (4 is success), complete and end_time. Null when nothing was deployed in this run."
+  value       = try(azapi_resource_action.deploy.output.properties, null)
 }

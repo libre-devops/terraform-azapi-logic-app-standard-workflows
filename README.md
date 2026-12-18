@@ -154,9 +154,10 @@ So, for a package account behind a private endpoint (public network access off):
 The runtime account is a separate matter, handled by the host module's `private_storage` (its four
 private endpoints, the content share, VNet integration).
 
-What has not been run live: a ZipDeploy with the package account behind a private endpoint, the
-fetch over VNet integration, or the `listServiceSas` call itself (see Status). The paths above follow
-from where each request comes from and from Microsoft's documentation, not from an observed run.
+What has not been run live: a ZipDeploy with the package account behind a private endpoint, or the
+fetch over VNet integration. The public path, including the `listServiceSas` token, is proven (see
+Status). The private paths above follow from where each request comes from and from Microsoft's
+documentation, not from an observed run.
 
 ## Application Insights telemetry
 
@@ -180,6 +181,14 @@ key there: the flag is rejected alongside a custom `host_json` rather than silen
   signed a container-scoped SAS with the key locally. 5.1.0 asks the storage resource provider for a
   blob-scoped SAS through `azapi_resource_action` (`listServiceSas`). Both data sources leave state
   on their own; nothing to move.
+- **The deployment is now an action, and 5.0.x deploys never finished.** 5.0.x declared ZipDeploy
+  as `azapi_resource.deploy`. ARM has no GET route for `sites/extensions/ZipDeploy`, and
+  `azapi_resource` reads every resource back after creating it, so a 5.0.x apply landed the content
+  in seconds and then failed after azapi's 30 minute retry of a 404. 5.1.0 sends the same PUT as
+  `azapi_resource_action.deploy`, polls it to the deployment record and fails the apply if that
+  record says `Failed`. A `removed` block forgets the old address without a DELETE, so nothing is
+  needed in state. `deployment_id` is now the extension id the deployment is sent to, and the new
+  `deployment_status` output carries the record (`provisioningState`, `status`, `end_time`).
 - **The first apply after the upgrade deploys the same package once more.** The new SAS is a
   different string, so the `packageUri` changes, `terraform_data.package_version` is replaced and,
   through `replace_triggered_by`, the ZipDeploy extension runs again with the content you already
@@ -283,33 +292,39 @@ finding that should be fixed.
 
 ## Status
 
-> **Offline gates green. Live path PARTLY exercised, ZipDeploy itself still unproven.**
+> **ZipDeploy proven live on 18 December 2026. The private networking and ASE paths are not yet run
+> live.**
 
-`terraform test` passes fifteen cases with mocked providers (on azapi 2.5.0 and current), and
-`validate`, `fmt`, `tflint` and `trivy` are clean. The 5.1.0 `listServiceSas` SAS and the private
-networking paths have not been run live at all. A live self-test of 5.0.x was dispatched on
-**24 August 2026** and reached a real apply.
-It did not complete, for two reasons, both recorded here rather than quietly fixed:
+`terraform test` passes eighteen cases with mocked providers, on azapi 2.5.0 and current, and
+`validate`, `fmt`, `tflint` and `trivy` are clean.
 
-1. **A real defect in this repository's example, now fixed.** The example's package storage account
-   had `default_action = "Deny"` with the `AzureServices` bypass, added to satisfy a Trivy finding.
-   The apply failed with `403 This request is not authorized` writing the package blob. The bypass
-   covers the platform **fetching** the package; it does not cover whatever runs Terraform
-   **writing** it. Deny-by-default on a deployment-package account breaks the deploy rather than
-   securing it. See the comment in `examples/minimal/main.tf`.
+The live run used the minimal example in the Libre DevOps test subscription, in UK West, with this
+module and the host module's 5.1.0 code. UK South was not usable: the subscription's App Service
+"Total Regional VMs" quota there is 0, which is what stopped the August 2026 attempt. From an empty
+resource group:
 
-2. **Subscription quota, not a code problem.** Creating the Workflow Standard plan failed with
-   `Current Limit (Total VMs): 0`. The test subscription has no compute quota, so no Logic App
-   Standard host can be created in it at all. This is why the Consumption sibling can self-test
-   live and this one cannot: Consumption needs no plan.
+- **A clean apply** created all 11 resources in 162 seconds: the WS1 plan, the Logic App, both
+  storage accounts, the package blob, the `listServiceSas` SAS and the deployment, which took 37
+  seconds and ended with the record `Succeeded` (Kudu status 4).
+- **The content landed and ran.** The platform fetched the package with the `listServiceSas` token,
+  the workflow was listed `Healthy`, a fired trigger produced a `Succeeded` run, and the deployed
+  `workflow.json` carried the `templatefile` value.
+- **A re-plan** showed no change in this module.
+- **A content change** produced a new blob, a new SAS and a new deployment (31 seconds), and the new
+  text was in the deployed `workflow.json`.
+- **A package that does not exist** failed the apply with the record `Failed`, and the existing
+  workflow stayed in place and `Healthy`.
+- **Destroy** removed everything, and the resource group was gone afterwards.
 
-So what is proven today: the module plans, the package builds, the rendering is correct, and the
-configuration is accepted up to the point the host could not be created. What is **not** proven is
-the `ZipDeploy` extension actually landing content on a running Logic App Standard. That needs a
-subscription with compute quota, and until someone runs it there, treat that step as asserted from
-Microsoft's documentation rather than observed.
+The run found one defect, fixed in 5.1.0: up to 5.0.x every apply deployed the content and then
+failed after a 30 minute timeout (see Upgrading from 5.0.x to 5.1.0).
 
-The teardown ran and succeeded, so the failed run left nothing behind.
+The August 2026 attempt stopped before the host existed, for two reasons: the example's package
+account denied the runner that writes the blob (fixed; see the comment in
+`examples/minimal/main.tf`), and the UK South quota above.
+
+Not run live: a package account behind a private endpoint, the fetch over VNet integration, an App
+Service Environment v3, and the `app_insights_enhanced_telemetry` setting.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -340,7 +355,7 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
-| [azapi_resource.deploy](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource) | resource |
+| [azapi_resource_action.deploy](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource_action) | resource |
 | [azapi_resource_action.package_sas](https://registry.terraform.io/providers/Azure/azapi/latest/docs/resources/resource_action) | resource |
 | [azurerm_storage_blob.package](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_blob) | resource |
 | [terraform_data.package_version](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
@@ -370,7 +385,8 @@ No modules.
 
 | Name | Description |
 | ---- | ----------- |
-| <a name="output_deployment_id"></a> [deployment\_id](#output\_deployment\_id) | Resource id of the ZipDeploy extension deployment. |
+| <a name="output_deployment_id"></a> [deployment\_id](#output\_deployment\_id) | Resource id of the ZipDeploy extension the deployment is sent to. |
+| <a name="output_deployment_status"></a> [deployment\_status](#output\_deployment\_status) | The Kudu deployment record from the last ZipDeploy: provisioningState, status (4 is success), complete and end\_time. Null when nothing was deployed in this run. |
 | <a name="output_package_blob_name"></a> [package\_blob\_name](#output\_package\_blob\_name) | Name of the uploaded package blob, which carries the content hash. Null when package\_uri was supplied. |
 | <a name="output_package_files"></a> [package\_files](#output\_package\_files) | The package contents by path, as deployed. Useful in a test to assert what was built without unzipping anything. |
 | <a name="output_package_sha256"></a> [package\_sha256](#output\_package\_sha256) | SHA256 of the built package. This is the promotion and rollback record: it is what changed when the deployment re-ran, and the only stable identity a Standard content deploy has. |

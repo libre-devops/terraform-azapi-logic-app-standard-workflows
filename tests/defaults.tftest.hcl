@@ -305,7 +305,7 @@ run "sas_is_minted_by_list_service_sas" {
   }
 
   assert {
-    condition     = azapi_resource.deploy.body.properties.packageUri == local.package_uri && terraform_data.package_version.output == local.package_uri
+    condition     = azapi_resource_action.deploy.body.properties.packageUri == local.package_uri && terraform_data.package_version.output == local.package_uri
     error_message = "The deployment and its replace trigger should carry the packageUri."
   }
 }
@@ -373,7 +373,7 @@ run "a_content_change_redeploys" {
   assert {
     condition = (
       terraform_data.package_version.output == local.package_uri &&
-      azapi_resource.deploy.body.properties.packageUri == local.package_uri
+      azapi_resource_action.deploy.body.properties.packageUri == local.package_uri
     )
     error_message = "The deployment and its replace trigger should carry the packageUri built from the new blob."
   }
@@ -406,7 +406,7 @@ run "a_staged_package_uri_mints_nothing" {
     condition = (
       length(azapi_resource_action.package_sas) == 0 &&
       length(data.azapi_resource.package_account) == 0 &&
-      azapi_resource.deploy.body.properties.packageUri == "https://packages.example.com/logic-app-standard.zip"
+      azapi_resource_action.deploy.body.properties.packageUri == "https://packages.example.com/logic-app-standard.zip"
     )
     error_message = "A staged package_uri should be deployed as given, with no SAS and no storage read."
   }

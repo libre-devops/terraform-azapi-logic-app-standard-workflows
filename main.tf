@@ -191,16 +191,16 @@ resource "azurerm_storage_blob" "package" {
 
 # The deployment. ZipDeploy is an ARM control-plane call: the platform fetches the package itself,
 # so nothing here needs the site's publishing credentials and basic auth can stay disabled.
-resource "azapi_resource" "deploy" {
-  type      = "Microsoft.Web/sites/extensions@${var.api_version}"
-  name      = "ZipDeploy"
-  parent_id = var.logic_app_id
-
-  # The extension is an action dressed as a resource: its GET does not echo a packageUri back, so
-  # schema validation and response export are both off. What proves a deploy happened is the blob
-  # hash in the plan and the app's own content, not this resource's state.
-  schema_validation_enabled = false
-  response_export_values    = []
+#
+# It is sent as an action, not a resource. The PUT answers 202 with a Location that polls to the
+# deployment record, but ARM has no GET route for sites/extensions/ZipDeploy (404 "No route
+# registered"). azapi_resource reads every resource back after creating it, so up to 5.0.x the
+# deploy landed in seconds and Terraform then retried that 404 until its 30 minute timeout. An
+# action polls the Location and never reads back. Observed live on 18 December 2026.
+resource "azapi_resource_action" "deploy" {
+  type        = "Microsoft.Web/sites/extensions@${var.api_version}"
+  resource_id = "${var.logic_app_id}/extensions/ZipDeploy"
+  method      = "PUT"
 
   body = {
     properties = {
@@ -208,8 +208,28 @@ resource "azapi_resource" "deploy" {
     }
   }
 
+  # The final poll returns the Kudu deployment record. A failed fetch or extract answers 200 with
+  # provisioningState Failed and status 3; azapi's poller already treats that as an error (seen
+  # live), and the postcondition is a second guard should a provider release stop doing so.
+  response_export_values = ["properties.provisioningState", "properties.status", "properties.complete", "properties.end_time"]
+
   lifecycle {
     replace_triggered_by = [terraform_data.package_version]
+
+    postcondition {
+      condition     = try(self.output.properties.provisioningState, "") != "Failed" && try(self.output.properties.status, 0) != 3
+      error_message = "The ZipDeploy deployment failed (provisioningState Failed, Kudu status 3). The app's previous content is still in place. The usual causes are a package the app cannot fetch (SAS expired, blob missing, or package storage the app cannot reach over its network) and a malformed package. The app's deployment log is under Deployment Center, or GET <app id>/deployments."
+    }
+  }
+}
+
+# 5.0.x declared the deployment as azapi_resource.deploy. Forget it without a DELETE: there is
+# nothing to delete, since the extension has no resource behind it.
+removed {
+  from = azapi_resource.deploy
+
+  lifecycle {
+    destroy = false
   }
 }
 
