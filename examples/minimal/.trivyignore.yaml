@@ -1,7 +1,22 @@
 # Trivy waivers for this example, applied when the example folder itself is scanned (just validate
-# scans each stack on its own). The repository root's .trivyignore.yaml carries the same waiver,
-# scoped to examples/, for the root scan CI runs; keep the two statements in step.
+# scans each stack on its own, and so does the self-test's terraform-azure action, which reads only
+# this file). The repository root's .trivyignore.yaml carries the same waivers for the root scan CI
+# runs; keep the statements in step.
 misconfigurations:
+  - id: AVD-AZU-0012
+    paths:
+      - "**/.terraform/modules/**"
+      - "libre-devops/**"
+    statement: >-
+      Storage account network rules default action, raised against the DEPENDENCY module
+      libre-devops/logic-app-standard/azurerm, which this example composes with and this repository
+      does not own. Trivy follows registry module sources during a scan, so a finding inside the
+      host module surfaces here. The host module carries its own documented waiver for the same id:
+      a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default
+      without private endpoints would break the app, and the working lockdown is the host module's
+      private_storage mode with VNet integration and private endpoints. Scoped to downloaded module
+      paths only, so it can never mask a finding in this example's own code.
+
   - id: AVD-AZU-0012
     paths:
       - "main.tf"
