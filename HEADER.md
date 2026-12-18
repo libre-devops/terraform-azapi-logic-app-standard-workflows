@@ -68,10 +68,11 @@ prefer it.
 ```hcl
 module "logic_app_workflows" {
   source  = "libre-devops/logic-app-standard-workflows/azapi"
-  version = "~> 5.0"
+  version = "~> 5.1"
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 
+  # A deployment-package account of its own, never the app's runtime storage.
   package_storage = {
     storage_account_id = azurerm_storage_account.packages.id
     container_name     = azurerm_storage_container.packages.name
@@ -95,6 +96,101 @@ module "logic_app_workflows" {
   }
 }
 ```
+
+## The deployment package
+
+The package goes to a blob in an account you name in `package_storage`, and the platform fetches it
+from there with a read SAS the module mints for that one blob: read only, https only, and valid for
+`sas_expiry_hours` (2 by default) from the moment the package version was first planned.
+
+- **Keep it separate from the app's runtime storage.** The runtime account holds the content share,
+  state and run history; deployment artefacts in it widen the blast radius of any storage mistake,
+  and a private runtime account (the host module's `private_storage`) is exactly the account a
+  runner cannot write to.
+- **Keep shared key access on.** The SAS is a service SAS, which is signed with the account key; an
+  account with `shared_access_key_enabled = false` refuses it, so the platform could never fetch the
+  package. A precondition reads the account's `allowSharedKeyAccess` (through the control plane, no
+  keys) and fails the plan rather than letting the deploy fail at the platform.
+- **The SAS comes from `listServiceSas`.** The storage resource provider signs it, so no account key
+  or connection string is read for it or stored in state. Whatever runs Terraform needs
+  `Microsoft.Storage/storageAccounts/read` and `Microsoft.Storage/storageAccounts/listServiceSas/action`
+  on the account; Storage Account Contributor has both.
+- **The upload is a data-plane write from wherever Terraform runs.** With `storage_use_azuread = true`
+  on the azurerm provider it uses Entra ID, and the runner needs Storage Blob Data Contributor on
+  the account or container; without it, azurerm fetches an account key for the upload (and needs
+  `listKeys/action`), though it does not store it.
+
+Or stage the package yourself and pass `package_uri`: the module then builds nothing, reads no
+storage, and deploys that URI as given.
+
+## Private networking
+
+Two different callers reach the package, over two different paths, and each has its own needs.
+
+| Step | Who | Path | Needs |
+|---|---|---|---|
+| Upload the blob | whatever runs Terraform | storage data plane (`blob.core.windows.net`) | a network path to the account's blob endpoint, and a data-plane role |
+| Mint the SAS, start ZipDeploy | whatever runs Terraform | ARM control plane (`management.azure.com`) | ARM roles only, no network path to the account or the app |
+| Fetch the package | the Logic App's workers | storage data plane, from the app | a network path from the app to the account's blob endpoint |
+
+So, for a package account behind a private endpoint (public network access off):
+
+1. **The runner must be inside the network.** A hosted runner on the public internet cannot write
+   the blob, whatever the bypass says: the `AzureServices` bypass covers trusted Azure services, not
+   your CI agent. That was proven the hard way (see Status). Use a self-hosted runner or agent in a
+   VNet that resolves `privatelink.blob.core.windows.net` to the private endpoint, with
+   `storage_use_azuread = true` and Storage Blob Data Contributor, or allow-list the runner's egress
+   IP on the account's firewall instead of a private endpoint.
+2. **The app must reach the account.** The fetch comes from the app's workers, so on a Workflow
+   Standard plan it goes out through VNet integration: route all traffic through the VNet
+   (`vnet_route_all_enabled`, which the host module's `private_storage` turns on), and make sure the
+   integration subnet resolves the package account's blob private endpoint, normally by linking the
+   same `privatelink.blob.core.windows.net` zone to that VNet. On an App Service Environment v3 the
+   app is already in the ASE's VNet and needs the same DNS. A blob private endpoint for the package
+   account is enough; it needs no file, queue or table endpoints.
+3. **Nothing else changes.** Minting the SAS and starting the deployment are ARM calls, so the
+   runner needs no route to the app or to `scm`, and basic authentication can stay off.
+
+The runtime account is a separate matter, handled by the host module's `private_storage` (its four
+private endpoints, the content share, VNet integration).
+
+What has not been run live: a ZipDeploy with the package account behind a private endpoint, the
+fetch over VNet integration, or the `listServiceSas` call itself (see Status). The paths above follow
+from where each request comes from and from Microsoft's documentation, not from an observed run.
+
+## Application Insights telemetry
+
+`app_insights_enhanced_telemetry = true` adds Microsoft's enhanced telemetry switch to the default
+`host.json`:
+
+```json
+{ "extensions": { "workflow": { "Settings": { "Runtime.ApplicationInsightTelemetryVersion": "v2" } } } }
+```
+
+The enhanced format records trigger and action types, retries and exceptions in their own fields,
+and supports filtering at the source. It needs the app connected to Application Insights (the host
+module's `app_insights_connection_string`) and the Functions v4 runtime. Off by default; turning it
+on or off changes `host.json`, so the package is deployed again. With your own `host_json`, set the
+key there: the flag is rejected alongside a custom `host_json` rather than silently doing nothing.
+
+## Upgrading from 5.0.x to 5.1.0
+
+- **The package SAS changes source.** 5.0.x read the storage account through the
+  `azurerm_storage_account` data source (which puts its keys and connection strings in state) and
+  signed a container-scoped SAS with the key locally. 5.1.0 asks the storage resource provider for a
+  blob-scoped SAS through `azapi_resource_action` (`listServiceSas`). Both data sources leave state
+  on their own; nothing to move.
+- **The first apply after the upgrade deploys the same package once more.** The new SAS is a
+  different string, so the `packageUri` changes, `terraform_data.package_version` is replaced and,
+  through `replace_triggered_by`, the ZipDeploy extension runs again with the content you already
+  have. After that, an unchanged package plans no change, as before.
+- **Permissions.** Whatever runs Terraform now needs `Microsoft.Storage/storageAccounts/read` and
+  `listServiceSas/action` on the package account, and no longer needs `listKeys/action` for the SAS
+  (the blob upload still does, unless the azurerm provider has `storage_use_azuread = true`).
+- **A new plan-time error.** A package account with shared key access off now fails the plan. It
+  never worked (the platform cannot use the SAS), but 5.0.x let it reach the deploy.
+- **New inputs.** `storage_api_version` (default `2025-01-01`) for the account read and the SAS
+  action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
 
 ## Upgrading from 1.x
 
@@ -137,11 +233,12 @@ those policies: they belong with the connection, not with the content.
 
 ## Guard rails
 
-Anything the platform rejects fails the **plan**, as a variable validation: a definition that is not
-JSON, a workflow with no trigger, an empty workflow map, a bad `logic_app_id`, an unusable workflow
-name. Anything that deploys cleanly and bites later is a `check`, which warns: a connection no
-workflow references, key authentication where managed identity would do, a Stateless workflow, a SAS
-window longer than a day, a package over 100 MB.
+Anything the platform rejects fails the **plan**, as a variable validation or a precondition: a
+definition that is not JSON, a workflow with no trigger, an empty workflow map, a bad
+`logic_app_id`, an unusable workflow name, a package account with shared key access off. Anything
+that deploys cleanly and bites later is a `check`, which warns: a connection no workflow references,
+key authentication where managed identity would do, a Stateless workflow, a SAS window longer than a
+day, a package over 100 MB.
 
 ## Developing
 
@@ -152,9 +249,12 @@ tflint --recursive
 trivy config --skip-dirs '**/.terraform/**' .
 ```
 
-`terraform test` runs seven cases with mocked providers: the package layout, bare-definition
-wrapping, the Azure authentication format in `connections.json`, and four rejection cases proving
-the plan-time guards actually fire.
+`terraform test` runs fifteen cases with mocked providers: the package layout, bare-definition
+wrapping, the Azure authentication format in `connections.json`, the `listServiceSas` request (blob
+scope, read only, https only, window pinned to the package version), an unchanged package planning
+no change, a content change producing a new blob and SAS request, a staged `package_uri`, the
+enhanced telemetry switch, and six rejection cases proving the plan-time guards actually fire. The
+same suite passes with azapi pinned to its 2.5.0 floor.
 
 ## Security scan exceptions
 
@@ -164,14 +264,17 @@ finding that should be fixed.
 
 | Trivy ID | Resource | Finding | Justification |
 |----------|----------|---------|---------------|
-| `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised against the **dependency** host module this module composes with and does not own. Trivy follows registry module sources, so a finding inside the host module surfaces here even though nothing in this repository declares that resource. This module's own example sets `default_action = "Deny"` with the `AzureServices` bypass, so it is fixed wherever this repository is responsible. The host module carries its own documented waiver for the same id, and its reasoning holds: a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default would break the app and the working lockdown is VNet integration plus private endpoints, which is caller topology. Scoped to downloaded module paths only, so it can never mask a finding in this repository's own code. |
+| `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised against the **dependency** host module this module composes with and does not own. Trivy follows registry module sources, so a finding inside the host module surfaces here even though nothing in this repository declares that resource. The host module carries its own documented waiver for the same id, and its reasoning holds: a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default without private endpoints would break the app; the working lockdown is VNet integration plus private endpoints, which its `private_storage` mode wires once the caller provides that topology. Scoped to downloaded module paths only, so it can never mask a finding in this repository's own code. |
+| `AVD-AZU-0012` | `azurerm_storage_account.packages` in `examples/` | Storage account network rules default action should be Deny | The example's deployment-package account has no network rules on purpose. An earlier version set Deny with the `AzureServices` bypass and the live self-test failed with a 403 writing the package blob: the bypass covers the platform fetching the package, not the runner writing it. The working lockdowns are caller topology (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet), described under Private networking. Scoped to `examples/` only. |
 
 ## Status
 
 > **Offline gates green. Live path PARTLY exercised, ZipDeploy itself still unproven.**
 
-`terraform test` passes seven cases with mocked providers, and `validate`, `fmt`, `tflint` and
-`trivy` are clean. A live self-test was dispatched on **24 August 2026** and reached a real apply.
+`terraform test` passes fifteen cases with mocked providers (on azapi 2.5.0 and current), and
+`validate`, `fmt`, `tflint` and `trivy` are clean. The 5.1.0 `listServiceSas` SAS and the private
+networking paths have not been run live at all. A live self-test of 5.0.x was dispatched on
+**24 August 2026** and reached a real apply.
 It did not complete, for two reasons, both recorded here rather than quietly fixed:
 
 1. **A real defect in this repository's example, now fixed.** The example's package storage account

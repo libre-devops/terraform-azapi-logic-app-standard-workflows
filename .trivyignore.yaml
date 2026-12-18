@@ -21,14 +21,14 @@ misconfigurations:
       Storage account network rules default action, raised against the DEPENDENCY module
       libre-devops/logic-app-standard/azurerm, which this module composes with and does not own.
       Trivy follows registry module sources during a scan, so a finding inside the host module
-      surfaces here even though nothing in this repository declares that resource. This module's
-      own example sets default_action Deny with the AzureServices bypass, so the finding is fixed
-      wherever this repository is actually responsible for it. The host module carries its own
-      documented waiver for the same id, and its reasoning is correct rather than a dodge: a Logic
-      App Standard reaches its runtime storage from platform ranges, so IP allow-listing is not a
-      reliable lockdown and deny-by-default would break the app. The working lockdown is VNet
-      integration plus private endpoints, which is caller topology. This waiver is scoped to
-      downloaded module paths only, so it can never mask a finding in this repository's own code.
+      surfaces here even though nothing in this repository declares that resource. The host
+      module carries its own documented waiver for the same id, and its reasoning is correct
+      rather than a dodge: a Logic App Standard reaches its runtime storage from platform ranges,
+      so IP allow-listing is not a reliable lockdown and deny-by-default without private endpoints
+      would break the app. The working lockdown is VNet integration plus private endpoints, which
+      the host module's private_storage mode wires once the caller provides that topology. This
+      waiver is scoped to downloaded module paths only, so it can never mask a finding in this
+      repository's own code.
 
   - id: AVD-AZU-0012
     paths:
@@ -42,4 +42,5 @@ misconfigurations:
       working lockdowns are caller topology an example cannot hardcode: an ip_rules allowlist of
       the build agent's egress IP alongside AzureServices, or a private endpoint on the blob
       service with a self-hosted runner inside the VNet. Both are documented in the example and in
-      the README. Scoped to examples/ so it can never mask a finding in the module itself.
+      the README (Private networking). Scoped to examples/ so it can never mask a finding in the
+      module itself.

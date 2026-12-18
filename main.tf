@@ -20,14 +20,26 @@
 
 locals {
   # The scaffolded Standard host.json. Overridable, but this is what a `func init` Standard project
-  # is born with and what the portal expects to find.
-  default_host_json = jsonencode({
-    version = "2.0"
-    extensionBundle = {
-      id      = "Microsoft.Azure.Functions.ExtensionBundle.Workflows"
-      version = "[1.*, 2.0.0)"
-    }
-  })
+  # is born with and what the portal expects to find. app_insights_enhanced_telemetry adds the
+  # workflow runtime setting that switches Application Insights to the enhanced (v2) telemetry.
+  default_host_json = jsonencode(merge(
+    {
+      version = "2.0"
+      extensionBundle = {
+        id      = "Microsoft.Azure.Functions.ExtensionBundle.Workflows"
+        version = "[1.*, 2.0.0)"
+      }
+    },
+    var.app_insights_enhanced_telemetry ? {
+      extensions = {
+        workflow = {
+          Settings = {
+            "Runtime.ApplicationInsightTelemetryVersion" = "v2"
+          }
+        }
+      }
+    } : {},
+  ))
 
   # Each workflow becomes <name>/workflow.json. Two input shapes are accepted because both are
   # what Azure hands you: a Standard workflow.json already wrapped as {"definition": ..., "kind":
@@ -76,12 +88,15 @@ locals {
   output_path   = coalesce(var.package_output_path, "${path.root}/.terraform/${var.package_blob_prefix}-package.zip")
 
   storage = local.build_package ? provider::azurerm::parse_resource_id(var.package_storage.storage_account_id) : null
+
+  # The package blob's name carries the content hash (see the blob below).
+  package_blob_name = local.build_package ? "${var.package_blob_prefix}-${substr(data.archive_file.package[0].output_sha256, 0, 16)}.zip" : null
 }
 
 locals {
   # The URI the platform fetches. Either the blob just uploaded, with its read SAS, or whatever the
-  # caller staged themselves.
-  package_uri = local.build_package ? "${azurerm_storage_blob.package[0].url}${data.azurerm_storage_account_blob_container_sas.package[0].sas}" : var.package_uri
+  # caller staged themselves. listServiceSas returns the token without the leading "?".
+  package_uri = local.build_package ? "${azurerm_storage_blob.package[0].url}?${azapi_resource_action.package_sas[0].sensitive_output.serviceSasToken}" : var.package_uri
 }
 
 # The package, built in memory from rendered content. Nothing is read from disk, so a plan in CI
@@ -111,32 +126,51 @@ resource "time_static" "sas" {
   }
 }
 
-data "azurerm_storage_account" "package" {
+# The package account's shared key setting, read through the control plane without its keys. A
+# service SAS is signed with the account key, and an account with shared key access turned off
+# rejects every request authorised that way, so the platform could never fetch the package.
+data "azapi_resource" "package_account" {
   count = local.build_package ? 1 : 0
 
-  name                = local.storage.resource_name
-  resource_group_name = local.storage.resource_group_name
+  type                   = "Microsoft.Storage/storageAccounts@${var.storage_api_version}"
+  resource_id            = var.package_storage.storage_account_id
+  response_export_values = ["properties.allowSharedKeyAccess"]
 }
 
-# A read-only, short-lived, container-scoped SAS. It has one job: outlive the apply so the platform
-# can GET the package once. Read only, https only, no list.
-data "azurerm_storage_account_blob_container_sas" "package" {
+# A read-only, https-only, short-lived SAS for the one package blob. It has one job: outlive the
+# apply so the platform can GET the package once. The storage resource provider signs it
+# (listServiceSas, an ARM control-plane action), so minting it reads no account key and no key or
+# connection string reaches the state file. Only the SAS itself is kept, marked sensitive, because
+# the packageUri has to carry it. (The blob upload is azurerm's: with storage_use_azuread on the
+# caller's provider it uses Entra ID, otherwise azurerm fetches a key for it, without storing it.)
+#
+# The body is pinned to the package version through time_static and the hashed blob name, so an
+# unchanged package plans no change here, and a new package changes the body, which runs the action
+# again and yields a new SAS.
+resource "azapi_resource_action" "package_sas" {
   count = local.build_package ? 1 : 0
 
-  connection_string = data.azurerm_storage_account.package[0].primary_connection_string
-  container_name    = var.package_storage.container_name
-  https_only        = true
+  type        = "Microsoft.Storage/storageAccounts@${var.storage_api_version}"
+  resource_id = var.package_storage.storage_account_id
+  action      = "ListServiceSas"
+  method      = "POST"
 
-  start  = time_static.sas[0].rfc3339
-  expiry = timeadd(time_static.sas[0].rfc3339, "${var.package_storage.sas_expiry_hours}h")
+  body = {
+    canonicalizedResource = "/blob/${local.storage.resource_name}/${var.package_storage.container_name}/${local.package_blob_name}"
+    signedResource        = "b"
+    signedPermission      = "r"
+    signedProtocol        = "https"
+    signedStart           = time_static.sas[0].rfc3339
+    signedExpiry          = timeadd(time_static.sas[0].rfc3339, "${var.package_storage.sas_expiry_hours}h")
+  }
 
-  permissions {
-    read   = true
-    add    = false
-    create = false
-    write  = false
-    delete = false
-    list   = false
+  sensitive_response_export_values = ["serviceSasToken"]
+
+  lifecycle {
+    precondition {
+      condition     = try(data.azapi_resource.package_account[0].output.properties.allowSharedKeyAccess, null) != false
+      error_message = "The package storage account has shared key access turned off (allowSharedKeyAccess = false). The package SAS is a service SAS, signed with the account key, so the platform could never fetch the package. Use a separate deployment-package account with shared key access on (not the app's runtime storage), or stage the package yourself and set package_uri."
+    }
   }
 }
 
@@ -146,7 +180,7 @@ data "azurerm_storage_account_blob_container_sas" "package" {
 resource "azurerm_storage_blob" "package" {
   count = local.build_package ? 1 : 0
 
-  name = "${var.package_blob_prefix}-${substr(data.archive_file.package[0].output_sha256, 0, 16)}.zip"
+  name = local.package_blob_name
   # storage_container_id rather than the account/container name pair: azurerm 5 removed the pair.
   storage_container_id = "${var.package_storage.storage_account_id}/blobServices/default/containers/${var.package_storage.container_name}"
   type                 = "Block"

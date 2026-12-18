@@ -108,6 +108,17 @@ variable "host_json" {
   }
 }
 
+variable "app_insights_enhanced_telemetry" {
+  description = "Adds extensions.workflow.Settings.\"Runtime.ApplicationInsightTelemetryVersion\" = \"v2\" to the default host.json, which switches the app's Application Insights telemetry to Microsoft's enhanced format (trigger and action types, retries, exceptions, filtering at the source). Needs the app connected to Application Insights. Changing it changes the package, so the content is deployed again. Off by default; with your own host_json, set the key there instead."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.app_insights_enhanced_telemetry || var.host_json == null
+    error_message = "app_insights_enhanced_telemetry edits the default host.json only: with your own host_json, set extensions.workflow.Settings.\"Runtime.ApplicationInsightTelemetryVersion\" = \"v2\" in it."
+  }
+}
+
 variable "extra_files" {
   description = "Extra files placed in the package, keyed by path relative to the package root, value is the file content. Use for artifacts a workflow references, such as a Liquid map or an XSLT. Keys may contain forward slashes to nest."
   type        = map(string)
@@ -119,10 +130,19 @@ variable "package_storage" {
     Where the package is staged so the platform can fetch it. ARM carries no bytes, so the zip has
     to live at a URI the Logic App can GET.
 
-      storage_account_id    Resource id of the account holding the container.
+      storage_account_id    Resource id of the account holding the container. Keep it separate
+                            from the app's runtime storage, and keep shared key access on: the
+                            read SAS is a service SAS, signed with the account key (a
+                            precondition fails the plan when the account has it off).
       container_name        An EXISTING private container. The read SAS below is the access.
       sas_expiry_hours      Lifetime of the read SAS minted for the deploy. Short on purpose: it
                             only has to outlive the apply.
+
+    The SAS is minted by the storage resource provider (listServiceSas) for the package blob only,
+    read only and https only, so whatever runs Terraform needs
+    Microsoft.Storage/storageAccounts/read and listServiceSas/action on the account (Storage
+    Account Contributor has both), never its keys. The upload itself is a data-plane write from
+    wherever Terraform runs: see the README before putting this account behind a private endpoint.
 
     Leave null and set package_uri instead if you stage the package yourself.
   EOT
@@ -164,6 +184,17 @@ variable "api_version" {
   validation {
     condition     = can(regex("^\\d{4}-\\d{2}-\\d{2}(-preview)?$", var.api_version))
     error_message = "api_version must look like 2024-04-01."
+  }
+}
+
+variable "storage_api_version" {
+  description = "API version for the package storage account read (its allowSharedKeyAccess setting) and its listServiceSas action. Both are plain ARM calls that azapi does not check against its embedded schema, so there is no schema_validation_enabled to set for them."
+  type        = string
+  default     = "2025-01-01"
+
+  validation {
+    condition     = can(regex("^\\d{4}-\\d{2}-\\d{2}(-preview)?$", var.storage_api_version))
+    error_message = "storage_api_version must look like 2025-01-01."
   }
 }
 

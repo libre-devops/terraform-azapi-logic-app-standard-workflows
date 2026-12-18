@@ -10,7 +10,8 @@ terraform {
       version = ">= 2.5.0, < 3.0.0"
     }
     # The package has to reach the platform through a URI it can GET, and neither azapi nor the
-    # ARM control plane can carry bytes. azurerm uploads the blob and mints the read SAS.
+    # ARM control plane can carry bytes. azurerm uploads the blob; the read SAS comes from the
+    # listServiceSas action through azapi, so no account key is read.
     azurerm = {
       source  = "hashicorp/azurerm"
       version = ">= 5.0.0, < 6.0.0"
