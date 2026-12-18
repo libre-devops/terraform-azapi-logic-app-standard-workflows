@@ -44,8 +44,15 @@ Read this before applying.
 
 - **Time.** Microsoft Learn says an ASE v3 usually takes about an hour to create, and several
   hours when zone redundant or under regional demand. It publishes no figure for a delete. In the
-  first live run (UK South, 18 December 2026) the ASE took 10.5 minutes to create and the whole
-  apply 30 minutes, while the ASE delete ran for over 2 hours. Budget the delete, not the build.
+  first live run (UK South, 18 December 2026) the ASE took 10.5 minutes to create, the whole apply
+  30 minutes, and Azure deleted the ASE in 8.5 minutes (activity log: delete accepted 21:01:34,
+  succeeded 21:10:10).
+- **A hung destroy.** In that run azurerm 5.16.0 never saw the delete finish: it kept polling ARM
+  for over 2.5 hours after the activity log showed it succeeded, and would have waited for the
+  resource's 6 hour delete timeout. If `terraform destroy` is still on the ASE long after the
+  activity log shows `Microsoft.Web/hostingEnvironments/delete` succeeded, interrupt it once
+  (Ctrl+C, so it saves state) and run `terraform destroy` again: the refresh finds the ASE gone,
+  and the subnets, VNet and resource group follow in under 2 minutes.
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices from the
