@@ -1,5 +1,14 @@
 provider "azurerm" {
-  features {}
+  features {
+    # Azure auto-creates a "Failure Anomalies - <name>" smart detector rule and an
+    # "Application Insights Smart Detection" action group alongside the Application Insights
+    # component; neither is in state, so without this the resource group delete fails the
+    # provider's contains-resources check (proven in the first live run, 18 Dec 2026). The same
+    # setting as libre-devops/application-insights' own examples.
+    resource_group {
+      prevent_deletion_if_contains_resources = false
+    }
+  }
 
   # azurerm 5 registers no resource providers by default, so name the ones this example needs:
   # the network, the ASE and its apps, storage, and Azure Monitor; external mode adds Microsoft
