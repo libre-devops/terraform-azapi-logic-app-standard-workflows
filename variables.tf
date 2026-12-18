@@ -80,13 +80,26 @@ variable "managed_api_connections" {
     Managed API connections written into connections.json, keyed by the name the workflows
     reference. Standard is not Consumption here, and the differences bite:
 
-      - Standard uses V2 connections, which REQUIRE an access policy granting the app's identity
-        access. Consumption V1 connections reject access policies outright. This module does not
-        create those policies: they belong with the connection, not with the content.
+      - Standard uses V2 connections, and every one needs an access policy granting the app's
+        identity access; Microsoft documents access policies for Standard (V2) connections only.
+        This module does not create those policies: they belong with the connection, not with
+        the content (libre-devops/api-connection/azapi 5.1.0 creates them, and its
+        standard_managed_api_connections output feeds this variable directly).
       - The authentication block must be the AZURE format, not the Visual Studio Code format.
         managed_identity_auth writes {"type": "ManagedServiceIdentity"}, which is what Azure
         expects; the local VS Code shape (Raw plus an appsetting key) must be converted before
         release, and forgetting is the classic Standard deployment failure.
+
+    Two authentication blocks, as Microsoft's connections.json has them:
+
+      - authentication: how the app reaches the connection's token store. identity_id names a
+        user-assigned identity for it; null uses the app's system-assigned identity.
+      - connectionProperties.authentication: how the connection reaches its target, for a
+        connection whose own authentication is a managed identity (Key Vault, Blob, Service Bus
+        and so on). Set target_audience to the target's resource URL (for example
+        "https://vault.azure.net") to write it; target_identity_id names a user-assigned identity
+        for it, null uses the system-assigned one. Without it a managed identity connection can
+        fail with a 401 from the target.
   EOT
 
   type = map(object({
@@ -94,12 +107,38 @@ variable "managed_api_connections" {
     managed_api_id         = string
     connection_runtime_url = string
     managed_identity_auth  = optional(bool, true)
+    identity_id            = optional(string)
+    target_audience        = optional(string)
+    target_identity_id     = optional(string)
   }))
   default = {}
 
   validation {
     condition     = alltrue([for k, c in var.managed_api_connections : can(regex("^https://", c.connection_runtime_url))])
     error_message = "connection_runtime_url must be the https runtime URL from the connection resource (properties.connectionRuntimeUrl)."
+  }
+
+  validation {
+    condition = alltrue(flatten([for k, c in var.managed_api_connections : [
+      for id in [c.identity_id, c.target_identity_id] :
+      id == null || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.ManagedIdentity/userAssignedIdentities/[^/]+$", id))
+    ]]))
+    error_message = "identity_id and target_identity_id must be user-assigned identity resource ids (/subscriptions/.../providers/Microsoft.ManagedIdentity/userAssignedIdentities/<name>), or null for the app's system-assigned identity."
+  }
+
+  validation {
+    condition     = alltrue([for k, c in var.managed_api_connections : c.identity_id == null || c.managed_identity_auth])
+    error_message = "identity_id needs managed_identity_auth = true: it names the identity of the ManagedServiceIdentity authentication block."
+  }
+
+  validation {
+    condition     = alltrue([for k, c in var.managed_api_connections : c.target_audience == null || can(regex("^https://", c.target_audience))])
+    error_message = "target_audience must be the target resource's https URL, for example https://vault.azure.net or https://storage.azure.com/."
+  }
+
+  validation {
+    condition     = alltrue([for k, c in var.managed_api_connections : c.target_identity_id == null || c.target_audience != null])
+    error_message = "target_identity_id needs target_audience: connectionProperties.authentication is only written when an audience is set."
   }
 }
 

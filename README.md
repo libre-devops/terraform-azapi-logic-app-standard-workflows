@@ -51,7 +51,7 @@ script, and it buys two things that matter:
 | Lifecycle | per workflow create/update/destroy | whole-app content replace |
 | Parameter values | ARM body `parameters` | app settings and `@appsetting()`, owned by the host |
 | Secrets | `sensitive_body` | app settings or Key Vault references, owned by the host |
-| Connections | V1, access policies **rejected** | V2, access policies **required** |
+| Connections | V1, no access policies | V2, access policies **required** |
 
 ### It owns content, never the host
 
@@ -80,14 +80,10 @@ module "logic_app_workflows" {
     container_name     = module.package_storage.containers["stldouksprdpkg001/deployments"].name
   }
 
-  managed_api_connections = {
-    "azuresentinel" = {
-      connection_id          = azapi_resource.sentinel_connection.id
-      managed_api_id         = data.azurerm_managed_api.sentinel.id
-      connection_runtime_url = azapi_resource.sentinel_connection.output.properties.connectionRuntimeUrl
-      managed_identity_auth  = true
-    }
-  }
+  # V2 connections with an access policy for the app's identity, from
+  # libre-devops/api-connection/azapi 5.1 or later: its standard_managed_api_connections output
+  # is this variable's shape, and it waits for the access policies.
+  managed_api_connections = module.api_connection.standard_managed_api_connections
 
   workflows = {
     "incident-ack" = {
@@ -239,6 +235,10 @@ key there: the flag is rejected alongside a custom `host_json` rather than silen
   then failed on its first run.
 - **New inputs.** `storage_api_version` (default `2025-01-01`) for the account read and the SAS
   action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
+- **`managed_api_connections` gains three optional fields.** `identity_id`, `target_audience` and
+  `target_identity_id` write the user-assigned identity and the `connectionProperties` block
+  Microsoft documents (see [Two authentication blocks](#two-authentication-blocks)). Entries that
+  set none of them write exactly the 5.0.x `connections.json`, so the package does not change.
 
 ## Upgrading from 1.x
 
@@ -286,8 +286,36 @@ Standard deployment failure, so `managed_identity_auth` (default `true`) writes 
 you.
 
 Standard uses **V2** connections, which **require** an access policy granting the app's identity
-access. Consumption V1 connections reject access policies outright. This module does not create
-those policies: they belong with the connection, not with the content.
+access; Microsoft documents access policies for Standard (V2) connections only. This module does
+not create those policies: they belong with the connection, not with the content.
+[`libre-devops/api-connection/azapi`](https://registry.terraform.io/modules/libre-devops/api-connection/azapi)
+5.1 or later creates V2 connections and their policies, and its `standard_managed_api_connections`
+output can be passed to `managed_api_connections` as it is.
+
+### Two authentication blocks
+
+Microsoft's `connections.json` entry has two, and they answer different questions:
+
+- **`authentication`**: how the app reaches the connection's token store. `managed_identity_auth`
+  writes `ManagedServiceIdentity`; `identity_id` adds a user-assigned identity, and without one the
+  platform uses the app's system-assigned identity.
+- **`connectionProperties.authentication`**: how the connection reaches its target, for a
+  connection whose own authentication is a managed identity (Key Vault, Blob, Service Bus, Monitor
+  Logs and so on). Set `target_audience` to the target's resource URL to write it, and
+  `target_identity_id` for a user-assigned identity. Without this block a managed identity
+  connection can fail with a 401 from the target.
+
+```hcl
+  managed_api_connections = {
+    for k, c in module.api_connection.standard_managed_api_connections : k => merge(c,
+      k == "keyvault" ? { target_audience = "https://vault.azure.net" } : {},
+    )
+  }
+```
+
+A connection that sets neither field writes exactly the 5.0 entry. See
+[Authenticate with managed identities](https://learn.microsoft.com/azure/logic-apps/authenticate-with-managed-identity)
+(Standard tab) for both blocks.
 
 ## Guard rails
 
@@ -410,7 +438,7 @@ No modules.
 | <a name="input_extra_files"></a> [extra\_files](#input\_extra\_files) | Extra files placed in the package, keyed by path relative to the package root, value is the file content. Use for artifacts a workflow references, such as a Liquid map or an XSLT. Keys may contain forward slashes to nest. | `map(string)` | `{}` | no |
 | <a name="input_host_json"></a> [host\_json](#input\_host\_json) | host.json content, as a string. Defaults to the extension bundle host.json a Standard project is scaffolded with. Override to pin a different bundle range or to set runtime options. | `string` | `null` | no |
 | <a name="input_logic_app_id"></a> [logic\_app\_id](#input\_logic\_app\_id) | Resource id of the EXISTING Logic App Standard site the workflows deploy into (Microsoft.Web/sites). This module owns content, never the host: the plan, storage account and site come from libre-devops/logic-app-standard/azurerm or your own configuration. | `string` | n/a | yes |
-| <a name="input_managed_api_connections"></a> [managed\_api\_connections](#input\_managed\_api\_connections) | Managed API connections written into connections.json, keyed by the name the workflows<br/>reference. Standard is not Consumption here, and the differences bite:<br/><br/>  - Standard uses V2 connections, which REQUIRE an access policy granting the app's identity<br/>    access. Consumption V1 connections reject access policies outright. This module does not<br/>    create those policies: they belong with the connection, not with the content.<br/>  - The authentication block must be the AZURE format, not the Visual Studio Code format.<br/>    managed\_identity\_auth writes {"type": "ManagedServiceIdentity"}, which is what Azure<br/>    expects; the local VS Code shape (Raw plus an appsetting key) must be converted before<br/>    release, and forgetting is the classic Standard deployment failure. | <pre>map(object({<br/>    connection_id          = string<br/>    managed_api_id         = string<br/>    connection_runtime_url = string<br/>    managed_identity_auth  = optional(bool, true)<br/>  }))</pre> | `{}` | no |
+| <a name="input_managed_api_connections"></a> [managed\_api\_connections](#input\_managed\_api\_connections) | Managed API connections written into connections.json, keyed by the name the workflows<br/>reference. Standard is not Consumption here, and the differences bite:<br/><br/>  - Standard uses V2 connections, and every one needs an access policy granting the app's<br/>    identity access; Microsoft documents access policies for Standard (V2) connections only.<br/>    This module does not create those policies: they belong with the connection, not with<br/>    the content (libre-devops/api-connection/azapi 5.1.0 creates them, and its<br/>    standard\_managed\_api\_connections output feeds this variable directly).<br/>  - The authentication block must be the AZURE format, not the Visual Studio Code format.<br/>    managed\_identity\_auth writes {"type": "ManagedServiceIdentity"}, which is what Azure<br/>    expects; the local VS Code shape (Raw plus an appsetting key) must be converted before<br/>    release, and forgetting is the classic Standard deployment failure.<br/><br/>Two authentication blocks, as Microsoft's connections.json has them:<br/><br/>  - authentication: how the app reaches the connection's token store. identity\_id names a<br/>    user-assigned identity for it; null uses the app's system-assigned identity.<br/>  - connectionProperties.authentication: how the connection reaches its target, for a<br/>    connection whose own authentication is a managed identity (Key Vault, Blob, Service Bus<br/>    and so on). Set target\_audience to the target's resource URL (for example<br/>    "https://vault.azure.net") to write it; target\_identity\_id names a user-assigned identity<br/>    for it, null uses the system-assigned one. Without it a managed identity connection can<br/>    fail with a 401 from the target. | <pre>map(object({<br/>    connection_id          = string<br/>    managed_api_id         = string<br/>    connection_runtime_url = string<br/>    managed_identity_auth  = optional(bool, true)<br/>    identity_id            = optional(string)<br/>    target_audience        = optional(string)<br/>    target_identity_id     = optional(string)<br/>  }))</pre> | `{}` | no |
 | <a name="input_package_blob_prefix"></a> [package\_blob\_prefix](#input\_package\_blob\_prefix) | Prefix for the package blob name inside the container. The content hash is always appended, so a content change is a new blob and the deploy is re-triggered. | `string` | `"logic-app-standard"` | no |
 | <a name="input_package_output_path"></a> [package\_output\_path](#input\_package\_output\_path) | Where the built zip is written locally before upload. Defaults to the root module's .terraform directory, which is already gitignored and already ephemeral. | `string` | `null` | no |
 | <a name="input_package_storage"></a> [package\_storage](#input\_package\_storage) | Where the package is staged so the platform can fetch it. ARM carries no bytes, so the zip has<br/>to live at a URI the Logic App can GET.<br/><br/>  storage\_account\_id    Resource id of the account holding the container. Keep it separate<br/>                        from the app's runtime storage, and keep shared key access on: the<br/>                        read SAS is a service SAS, signed with the account key (a<br/>                        precondition fails the plan when the account has it off).<br/>  container\_name        An EXISTING private container. The read SAS below is the access.<br/>  sas\_expiry\_hours      Lifetime of the read SAS minted for the deploy. Short on purpose: it<br/>                        only has to outlive the apply.<br/><br/>The SAS is minted by the storage resource provider (listServiceSas) for the package blob only,<br/>read only and https only, so whatever runs Terraform needs<br/>Microsoft.Storage/storageAccounts/read and listServiceSas/action on the account (Storage<br/>Account Contributor has both), never its keys. The upload itself is a data-plane write from<br/>wherever Terraform runs: see the README before putting this account behind a private endpoint.<br/><br/>Leave null and set package\_uri instead if you stage the package yourself. | <pre>object({<br/>    storage_account_id = string<br/>    container_name     = string<br/>    sas_expiry_hours   = optional(number, 2)<br/>  })</pre> | `null` | no |

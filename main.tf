@@ -61,13 +61,30 @@ locals {
   # Studio Code format: locally a managed API connection authenticates with a Raw scheme and an
   # appsetting key, and releasing that shape unchanged is the classic Standard deployment failure.
   # ManagedServiceIdentity is what Azure expects, and what the app's own identity uses.
+  #
+  # authentication is the app reaching the connection's token store; connectionProperties is the
+  # connection reaching its target, written only when target_audience is set. Each takes an
+  # optional user-assigned identity; without one the platform uses the system-assigned identity.
   managed_api_connections = {
-    for k, c in var.managed_api_connections : k => {
-      api                  = { id = c.managed_api_id }
-      connection           = { id = c.connection_id }
-      connectionRuntimeUrl = c.connection_runtime_url
-      authentication       = c.managed_identity_auth ? { type = "ManagedServiceIdentity" } : { type = "Raw", scheme = "Key", parameter = "@appsetting('${k}-connectionKey')" }
-    }
+    for k, c in var.managed_api_connections : k => merge(
+      {
+        api                  = { id = c.managed_api_id }
+        connection           = { id = c.connection_id }
+        connectionRuntimeUrl = c.connection_runtime_url
+        authentication = c.managed_identity_auth ? merge(
+          { type = "ManagedServiceIdentity" },
+          c.identity_id != null ? { identity = c.identity_id } : {},
+        ) : { type = "Raw", scheme = "Key", parameter = "@appsetting('${k}-connectionKey')" }
+      },
+      c.target_audience != null ? {
+        connectionProperties = {
+          authentication = merge(
+            { type = "ManagedServiceIdentity", audience = c.target_audience },
+            c.target_identity_id != null ? { identity = c.target_identity_id } : {},
+          )
+        }
+      } : {},
+    )
   }
 
   connections_json = jsonencode(merge(

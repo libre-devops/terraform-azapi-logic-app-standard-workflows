@@ -51,7 +51,7 @@ script, and it buys two things that matter:
 | Lifecycle | per workflow create/update/destroy | whole-app content replace |
 | Parameter values | ARM body `parameters` | app settings and `@appsetting()`, owned by the host |
 | Secrets | `sensitive_body` | app settings or Key Vault references, owned by the host |
-| Connections | V1, access policies **rejected** | V2, access policies **required** |
+| Connections | V1, no access policies | V2, access policies **required** |
 
 ### It owns content, never the host
 
@@ -80,14 +80,10 @@ module "logic_app_workflows" {
     container_name     = module.package_storage.containers["stldouksprdpkg001/deployments"].name
   }
 
-  managed_api_connections = {
-    "azuresentinel" = {
-      connection_id          = azapi_resource.sentinel_connection.id
-      managed_api_id         = data.azurerm_managed_api.sentinel.id
-      connection_runtime_url = azapi_resource.sentinel_connection.output.properties.connectionRuntimeUrl
-      managed_identity_auth  = true
-    }
-  }
+  # V2 connections with an access policy for the app's identity, from
+  # libre-devops/api-connection/azapi 5.1 or later: its standard_managed_api_connections output
+  # is this variable's shape, and it waits for the access policies.
+  managed_api_connections = module.api_connection.standard_managed_api_connections
 
   workflows = {
     "incident-ack" = {
@@ -239,6 +235,10 @@ key there: the flag is rejected alongside a custom `host_json` rather than silen
   then failed on its first run.
 - **New inputs.** `storage_api_version` (default `2025-01-01`) for the account read and the SAS
   action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
+- **`managed_api_connections` gains three optional fields.** `identity_id`, `target_audience` and
+  `target_identity_id` write the user-assigned identity and the `connectionProperties` block
+  Microsoft documents (see [Two authentication blocks](#two-authentication-blocks)). Entries that
+  set none of them write exactly the 5.0.x `connections.json`, so the package does not change.
 
 ## Upgrading from 1.x
 
@@ -286,8 +286,36 @@ Standard deployment failure, so `managed_identity_auth` (default `true`) writes 
 you.
 
 Standard uses **V2** connections, which **require** an access policy granting the app's identity
-access. Consumption V1 connections reject access policies outright. This module does not create
-those policies: they belong with the connection, not with the content.
+access; Microsoft documents access policies for Standard (V2) connections only. This module does
+not create those policies: they belong with the connection, not with the content.
+[`libre-devops/api-connection/azapi`](https://registry.terraform.io/modules/libre-devops/api-connection/azapi)
+5.1 or later creates V2 connections and their policies, and its `standard_managed_api_connections`
+output can be passed to `managed_api_connections` as it is.
+
+### Two authentication blocks
+
+Microsoft's `connections.json` entry has two, and they answer different questions:
+
+- **`authentication`**: how the app reaches the connection's token store. `managed_identity_auth`
+  writes `ManagedServiceIdentity`; `identity_id` adds a user-assigned identity, and without one the
+  platform uses the app's system-assigned identity.
+- **`connectionProperties.authentication`**: how the connection reaches its target, for a
+  connection whose own authentication is a managed identity (Key Vault, Blob, Service Bus, Monitor
+  Logs and so on). Set `target_audience` to the target's resource URL to write it, and
+  `target_identity_id` for a user-assigned identity. Without this block a managed identity
+  connection can fail with a 401 from the target.
+
+```hcl
+  managed_api_connections = {
+    for k, c in module.api_connection.standard_managed_api_connections : k => merge(c,
+      k == "keyvault" ? { target_audience = "https://vault.azure.net" } : {},
+    )
+  }
+```
+
+A connection that sets neither field writes exactly the 5.0 entry. See
+[Authenticate with managed identities](https://learn.microsoft.com/azure/logic-apps/authenticate-with-managed-identity)
+(Standard tab) for both blocks.
 
 ## Guard rails
 

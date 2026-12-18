@@ -447,3 +447,168 @@ run "enhanced_telemetry_with_own_host_json_is_rejected" {
 
   expect_failures = [var.app_insights_enhanced_telemetry]
 }
+
+# A connection set the 5.0 way writes exactly the 5.0 entry: no identity, no connectionProperties.
+run "a_connection_without_the_new_fields_is_unchanged" {
+  command = plan
+
+  # Only connections.json is under test here, so no workflow references the connection.
+  expect_failures = [check.connections_are_referenced]
+
+  variables {
+    managed_api_connections = {
+      "azuresentinel" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-sentinel"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/azuresentinel"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/azuresentinel/abc/"
+      }
+    }
+  }
+
+  assert {
+    condition = jsondecode(local.connections_json).managedApiConnections.azuresentinel == {
+      api                  = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/azuresentinel" }
+      connection           = { id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-sentinel" }
+      connectionRuntimeUrl = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/azuresentinel/abc/"
+      authentication       = { type = "ManagedServiceIdentity" }
+    }
+    error_message = "A connection without identity_id or target_audience must write the same entry as 5.0."
+  }
+}
+
+# Microsoft's connections.json has two authentication blocks: the token store one, and
+# connectionProperties for the target. Each takes an optional user-assigned identity.
+run "target_authentication_is_written_when_an_audience_is_set" {
+  command = plan
+
+  # Only connections.json is under test here, so no workflow references the connection.
+  expect_failures = [check.connections_are_referenced]
+
+  variables {
+    managed_api_connections = {
+      "keyvault" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-keyvault"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/keyvault"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/keyvault/abc/"
+        identity_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-logic"
+        target_audience        = "https://vault.azure.net"
+        target_identity_id     = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-logic"
+      }
+    }
+  }
+
+  assert {
+    condition = jsondecode(local.connections_json).managedApiConnections.keyvault.authentication == {
+      type     = "ManagedServiceIdentity"
+      identity = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-logic"
+    }
+    error_message = "identity_id should name the identity on the token store authentication block."
+  }
+
+  assert {
+    condition = jsondecode(local.connections_json).managedApiConnections.keyvault.connectionProperties == {
+      authentication = {
+        type     = "ManagedServiceIdentity"
+        audience = "https://vault.azure.net"
+        identity = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-logic"
+      }
+    }
+    error_message = "target_audience and target_identity_id should write connectionProperties.authentication."
+  }
+}
+
+# With only an audience, the target block carries no identity, so the system-assigned one is used.
+run "an_audience_alone_uses_the_system_assigned_identity" {
+  command = plan
+
+  # Only connections.json is under test here, so no workflow references the connection.
+  expect_failures = [check.connections_are_referenced]
+
+  variables {
+    managed_api_connections = {
+      "keyvault" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-keyvault"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/keyvault"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/keyvault/abc/"
+        target_audience        = "https://vault.azure.net"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      jsondecode(local.connections_json).managedApiConnections.keyvault.authentication == { type = "ManagedServiceIdentity" } &&
+      jsondecode(local.connections_json).managedApiConnections.keyvault.connectionProperties == { authentication = { type = "ManagedServiceIdentity", audience = "https://vault.azure.net" } }
+    )
+    error_message = "Without identity ids both blocks should carry no identity property."
+  }
+}
+
+run "an_identity_id_that_is_not_a_user_assigned_identity_is_rejected" {
+  command = plan
+
+  variables {
+    managed_api_connections = {
+      "keyvault" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-keyvault"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/keyvault"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/keyvault/abc/"
+        identity_id            = "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+
+  expect_failures = [var.managed_api_connections]
+}
+
+run "an_identity_id_with_key_authentication_is_rejected" {
+  command = plan
+
+  variables {
+    managed_api_connections = {
+      "keyvault" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-keyvault"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/keyvault"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/keyvault/abc/"
+        managed_identity_auth  = false
+        identity_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-logic"
+      }
+    }
+  }
+
+  expect_failures = [var.managed_api_connections]
+}
+
+run "a_target_audience_that_is_not_https_is_rejected" {
+  command = plan
+
+  variables {
+    managed_api_connections = {
+      "keyvault" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-keyvault"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/keyvault"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/keyvault/abc/"
+        target_audience        = "vault.azure.net"
+      }
+    }
+  }
+
+  expect_failures = [var.managed_api_connections]
+}
+
+run "a_target_identity_without_an_audience_is_rejected" {
+  command = plan
+
+  variables {
+    managed_api_connections = {
+      "keyvault" = {
+        connection_id          = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Web/connections/conn-keyvault"
+        managed_api_id         = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Web/locations/uksouth/managedApis/keyvault"
+        connection_runtime_url = "https://uksouth.common.logic-uksouth.azure-apihub.net/apim/keyvault/abc/"
+        target_identity_id     = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/uami-logic"
+      }
+    }
+  }
+
+  expect_failures = [var.managed_api_connections]
+}
