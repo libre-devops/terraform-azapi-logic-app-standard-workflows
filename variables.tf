@@ -61,6 +61,18 @@ variable "workflows" {
     ])
     error_message = "every workflow needs at least one trigger: a definition with none deploys cleanly and can never run."
   }
+
+  # A Consumption export pasted into a Standard app. Standard has no $connections parameter: an
+  # action names its connection with "referenceName" and the connection lives in connections.json.
+  # The Consumption shape plans and deploys, then fails on the first run, so it is caught here. The
+  # match is the declaration or the @parameters('$connections') expression, never the bare word.
+  validation {
+    condition = length([
+      for k, w in var.workflows : k
+      if can(regex("parameters\\(\\s*'\\$connections'\\s*\\)", w.definition)) || try(jsondecode(w.definition).definition.parameters["$connections"], jsondecode(w.definition).parameters["$connections"], null) != null
+    ]) == 0
+    error_message = "workflow(s) ${join(", ", [for k, w in var.workflows : k if can(regex("parameters\\(\\s*'\\$connections'\\s*\\)", w.definition)) || try(jsondecode(w.definition).definition.parameters["$connections"], jsondecode(w.definition).parameters["$connections"], null) != null])} use the Consumption $connections parameter, which Standard does not have. On Standard an action names its connection as \"connection\": {\"referenceName\": \"<name>\"} and the connection itself goes in managed_api_connections. Export the workflow from a Standard app, or replace each @parameters('$connections') reference with referenceName and drop the $connections parameter."
+  }
 }
 
 variable "managed_api_connections" {

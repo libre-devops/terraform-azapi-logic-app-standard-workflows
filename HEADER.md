@@ -187,8 +187,11 @@ key there: the flag is rejected alongside a custom `host_json` rather than silen
 - **Permissions.** Whatever runs Terraform now needs `Microsoft.Storage/storageAccounts/read` and
   `listServiceSas/action` on the package account, and no longer needs `listKeys/action` for the SAS
   (the blob upload still does, unless the azurerm provider has `storage_use_azuread = true`).
-- **A new plan-time error.** A package account with shared key access off now fails the plan. It
-  never worked (the platform cannot use the SAS), but 5.0.x let it reach the deploy.
+- **Two new plan-time errors.** A package account with shared key access off now fails the plan. It
+  never worked (the platform cannot use the SAS), but 5.0.x let it reach the deploy. A workflow
+  that declares the Consumption `$connections` parameter or reads it with
+  `parameters('$connections')` also fails the plan, naming the workflow; it would have deployed and
+  then failed on its first run.
 - **New inputs.** `storage_api_version` (default `2025-01-01`) for the account read and the SAS
   action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
 
@@ -220,6 +223,16 @@ Point your editor at the
 while you write: it validates the `definition` block of a Standard `workflow.json` too, and unlike
 the published schema it does not redline correct code.
 
+### Pasting a Consumption workflow
+
+Built-in triggers and actions (HTTP, Recurrence, Compose, conditions, loops) paste across unchanged.
+Managed connector actions do not. Consumption declares a `$connections` parameter and each action
+reads it with `@parameters('$connections')['office365']['connectionId']`; Standard has no such
+parameter, and an action names its connection with `"connection": {"referenceName": "office365"}`,
+backed by an entry in `managed_api_connections`. The Consumption shape would plan, deploy and then
+fail on the first run, so the plan rejects any workflow that declares `$connections` or reads it
+with `parameters('$connections')`, and names the workflow. The word on its own, in text, is allowed.
+
 ## The connections.json trap
 
 Locally, Visual Studio Code writes managed API connections with a `Raw` scheme and an appsetting
@@ -234,7 +247,8 @@ those policies: they belong with the connection, not with the content.
 ## Guard rails
 
 Anything the platform rejects fails the **plan**, as a variable validation or a precondition: a
-definition that is not JSON, a workflow with no trigger, an empty workflow map, a bad
+definition that is not JSON, a workflow with no trigger, a Consumption `$connections` reference,
+an empty workflow map, a bad
 `logic_app_id`, an unusable workflow name, a package account with shared key access off. Anything
 that deploys cleanly and bites later is a `check`, which warns: a connection no workflow references,
 key authentication where managed identity would do, a Stateless workflow, a SAS window longer than a

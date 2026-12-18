@@ -127,6 +127,94 @@ run "a_non_json_definition_is_rejected" {
   expect_failures = [var.workflows]
 }
 
+# A Consumption code-view export: the $connections declaration plus the expression that reads it.
+run "a_consumption_connector_export_is_rejected" {
+  command = plan
+
+  variables {
+    workflows = {
+      "from-consumption" = {
+        definition = <<-JSON
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": { "$connections": { "defaultValue": {}, "type": "Object" } },
+            "triggers": { "manual": { "type": "Request", "kind": "Http" } },
+            "actions": {
+              "Send_email": {
+                "type": "ApiConnection",
+                "inputs": { "host": { "connection": { "name": "@parameters('$connections')['office365']['connectionId']" } }, "method": "post", "path": "/v2/Mail" },
+                "runAfter": {}
+              }
+            },
+            "outputs": {}
+          }
+        JSON
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# The expression alone, inside a wrapped Standard workflow.json, is caught too.
+run "a_consumption_connection_expression_is_rejected" {
+  command = plan
+
+  variables {
+    workflows = {
+      "half-converted" = {
+        definition = <<-JSON
+          {
+            "definition": {
+              "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+              "contentVersion": "1.0.0.0",
+              "triggers": { "manual": { "type": "Request", "kind": "Http" } },
+              "actions": {
+                "Send_email": {
+                  "type": "ApiConnection",
+                  "inputs": { "host": { "connection": { "name": "@parameters('$connections')['office365']['connectionId']" } }, "method": "post", "path": "/v2/Mail" },
+                  "runAfter": {}
+                }
+              },
+              "outputs": {}
+            },
+            "kind": "Stateful"
+          }
+        JSON
+      }
+    }
+  }
+
+  expect_failures = [var.workflows]
+}
+
+# The bare word in ordinary text is not a connector reference and must not trip the guard.
+run "the_word_connections_in_text_is_allowed" {
+  command = plan
+
+  variables {
+    workflows = {
+      "mentions-it" = {
+        definition = <<-JSON
+          {
+            "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+            "contentVersion": "1.0.0.0",
+            "triggers": { "manual": { "type": "Request", "kind": "Http" } },
+            "actions": { "Compose": { "type": "Compose", "inputs": "Consumption used $connections; Standard does not.", "runAfter": {} } },
+            "outputs": {}
+          }
+        JSON
+      }
+    }
+  }
+
+  assert {
+    condition     = length(local.decoded) == 1
+    error_message = "a workflow that only mentions $connections in text must plan"
+  }
+}
+
 run "a_bad_logic_app_id_is_rejected" {
   command = plan
 
