@@ -10,5 +10,9 @@ terraform {
       source  = "hashicorp/azurerm"
       version = ">= 5.0.0, < 6.0.0"
     }
+    time = {
+      source  = "hashicorp/time"
+      version = ">= 0.11.0, < 1.0.0"
+    }
   }
 }

@@ -72,9 +72,10 @@ module "logic_app_workflows" {
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 
-  # A deployment-package account of its own, never the app's runtime storage.
+  # A deployment-package account of its own (libre-devops/storage-account), never the app's
+  # runtime storage. Whatever runs Terraform needs Storage Blob Data Contributor on it.
   package_storage = {
-    storage_account_id = azurerm_storage_account.packages.id
+    storage_account_id = module.package_storage.ids["stldouksprdpkg001"]
     container_name     = azurerm_storage_container.packages.name
   }
 
@@ -288,7 +289,7 @@ finding that should be fixed.
 | Trivy ID | Resource | Finding | Justification |
 |----------|----------|---------|---------------|
 | `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised against the **dependency** host module this module composes with and does not own. Trivy follows registry module sources, so a finding inside the host module surfaces here even though nothing in this repository declares that resource. The host module carries its own documented waiver for the same id, and its reasoning holds: a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default without private endpoints would break the app; the working lockdown is VNet integration plus private endpoints, which its `private_storage` mode wires once the caller provides that topology. Scoped to downloaded module paths only, so it can never mask a finding in this repository's own code. |
-| `AVD-AZU-0012` | `azurerm_storage_account.packages` in `examples/` | Storage account network rules default action should be Deny | The example's deployment-package account has no network rules on purpose. An earlier version set Deny with the `AzureServices` bypass and the live self-test failed with a 403 writing the package blob: the bypass covers the platform fetching the package, not the runner writing it. The working lockdowns are caller topology (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet), described under Private networking. Scoped to `examples/` only. |
+| `AVD-AZU-0012` | the example's deployment-package account (`libre-devops/storage-account/azurerm`) in `examples/` | Storage account network rules default action should be Deny | The example's deployment-package account sets `network_rules.default_action = "Allow"` on purpose. An earlier version set Deny with the `AzureServices` bypass and the live self-test failed with a 403 writing the package blob: the bypass covers the platform fetching the package, not the runner writing it. The working lockdowns are caller topology (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet), described under Private networking. Scoped to `examples/` only. |
 
 ## Status
 

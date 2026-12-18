@@ -8,25 +8,16 @@ misconfigurations:
       - "**/.terraform/modules/**"
       - "libre-devops/**"
     statement: >-
-      Storage account network rules default action, raised against the DEPENDENCY module
-      libre-devops/logic-app-standard/azurerm, which this example composes with and this repository
-      does not own. Trivy follows registry module sources during a scan, so a finding inside the
-      host module surfaces here. The host module carries its own documented waiver for the same id:
-      a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default
-      without private endpoints would break the app, and the working lockdown is the host module's
-      private_storage mode with VNet integration and private endpoints. Scoped to downloaded module
-      paths only, so it can never mask a finding in this example's own code.
-
-  - id: AVD-AZU-0012
-    paths:
-      - "main.tf"
-    statement: >-
-      Storage account network rules default action, on the example's deployment-package account.
-      Not an oversight and not a default nobody chose: an earlier version of this example set Deny
-      with the AzureServices bypass and the live self-test failed with a 403 writing the package
-      blob. The bypass covers the platform FETCHING the package; it does not cover whatever runs
-      Terraform WRITING it, so deny-by-default breaks the deploy rather than securing it. The
-      working lockdowns are caller topology an example cannot hardcode: an ip_rules allowlist of
-      the build agent's egress IP alongside AzureServices, or a private endpoint on the blob
-      service with a self-hosted runner inside the VNet. Both are documented in the example and in
-      the README.
+      Storage account network rules default action, raised inside the two registry modules this
+      example calls for storage. In libre-devops/logic-app-standard/azurerm (the app's runtime
+      account) the host module carries its own documented waiver: a Logic App Standard reaches its
+      runtime storage from platform ranges, so deny-by-default without private endpoints would
+      break the app, and the working lockdown is its private_storage mode with VNet integration
+      and private endpoints. In libre-devops/storage-account/azurerm (the deployment-package
+      account) the example sets default_action Allow on purpose: an earlier version set Deny with
+      the AzureServices bypass and the live self-test failed with a 403 writing the package blob.
+      The account must be writable by whatever runs Terraform and readable by the app fetching the
+      package; the working lockdowns are caller topology an example cannot hardcode (an ip_rules
+      allow-list of the runner's egress IP and the app's outbound IPs, or a blob private endpoint
+      with a self-hosted runner inside the VNet), documented in main.tf and in the README. Scoped
+      to downloaded module paths only, so it can never mask a finding in this example's own code.

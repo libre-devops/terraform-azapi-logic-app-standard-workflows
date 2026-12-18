@@ -34,8 +34,9 @@ misconfigurations:
     paths:
       - "examples/**"
     statement: >-
-      Storage account network rules default action, on the example's deployment-package account.
-      Not an oversight and not a default nobody chose: an earlier version of this example set Deny
+      Storage account network rules default action, on the example's deployment-package account
+      (built with libre-devops/storage-account/azurerm, network_rules.default_action Allow). Not an
+      oversight and not a default nobody chose: an earlier version of this example set Deny
       with the AzureServices bypass and the live self-test failed with a 403 writing the package
       blob. The bypass covers the platform FETCHING the package; it does not cover whatever runs
       Terraform WRITING it, so deny-by-default breaks the deploy rather than securing it. The
