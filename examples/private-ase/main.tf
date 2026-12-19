@@ -293,6 +293,7 @@ module "nsg_ase" {
       destination_address_prefix = "AzureResourceManager"
     }
 
+    }, var.deny_other_outbound ? {
     # Everything else, the internet, other Azure customers and any peered network included.
     "DenyAllOutbound" = {
       priority                   = 4096
@@ -304,7 +305,7 @@ module "nsg_ase" {
       source_address_prefix      = "*"
       destination_address_prefix = "*"
     }
-    }, local.external ? {
+    } : {}, local.external ? {
     # External mode: the Microsoft Sentinel connection runs in the managed connector service. Learn
     # (Standard outbound through VNet integration): allow "all managed connector IP addresses" in the
     # region; the AzureConnectors tag can be regional (service tags).
@@ -347,7 +348,7 @@ module "nsg_pep" {
   name                         = local.nsg_pep
   apply_default_outbound_rules = false
 
-  security_rules = {
+  security_rules = merge({
     "AllowHttpsAndSmbFromAse" = {
       priority                   = 100
       direction                  = "Inbound"
@@ -358,6 +359,7 @@ module "nsg_pep" {
       source_address_prefix      = local.ase_prefix
       destination_address_prefix = local.pep_prefix
     }
+    }, var.deny_other_outbound ? {
     "DenyAllOutbound" = {
       priority                   = 4096
       direction                  = "Outbound"
@@ -368,7 +370,7 @@ module "nsg_pep" {
       source_address_prefix      = "*"
       destination_address_prefix = "*"
     }
-  }
+  } : {})
 
   subnet_associations = { (local.snet_pep) = module.network.subnet_ids[local.snet_pep] }
 }
@@ -810,6 +812,9 @@ module "package_storage" {
   storage_accounts = {
     (local.sa_name) = {
       public_network_access_enabled = var.allow_runner_ip
+
+      # A service SAS is signed with the account key, so that path needs shared keys on.
+      shared_access_key_enabled = var.package_sas_type == "service"
 
       network_rules = {
         default_action = "Deny"
@@ -1268,6 +1273,7 @@ module "logic_app_1_workflows" {
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
     container_name     = module.package_storage.containers["${local.sa_name}/${local.container}"].name
+    sas_type           = var.package_sas_type
   }
   package_blob_prefix = local.logic_app_1
 
@@ -1314,6 +1320,7 @@ module "logic_app_2_workflows" {
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
     container_name     = module.package_storage.containers["${local.sa_name}/${local.container}"].name
+    sas_type           = var.package_sas_type
   }
   package_blob_prefix = local.logic_app_2
 

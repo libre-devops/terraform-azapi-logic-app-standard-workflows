@@ -1012,6 +1012,7 @@ module "nsg_ase" {
       destination_address_prefix = "AzureResourceManager"
     }
 
+    }, var.deny_other_outbound ? {
     # Everything else, the internet, other Azure customers and any peered network included.
     "DenyAllOutbound" = {
       priority                   = 4096
@@ -1023,7 +1024,7 @@ module "nsg_ase" {
       source_address_prefix      = "*"
       destination_address_prefix = "*"
     }
-    }, local.external ? {
+    } : {}, local.external ? {
     # External mode: the Microsoft Sentinel connection runs in the managed connector service. Learn
     # (Standard outbound through VNet integration): allow "all managed connector IP addresses" in the
     # region; the AzureConnectors tag can be regional (service tags).
@@ -1066,7 +1067,7 @@ module "nsg_pep" {
   name                         = local.nsg_pep
   apply_default_outbound_rules = false
 
-  security_rules = {
+  security_rules = merge({
     "AllowHttpsAndSmbFromAse" = {
       priority                   = 100
       direction                  = "Inbound"
@@ -1077,6 +1078,7 @@ module "nsg_pep" {
       source_address_prefix      = local.ase_prefix
       destination_address_prefix = local.pep_prefix
     }
+    }, var.deny_other_outbound ? {
     "DenyAllOutbound" = {
       priority                   = 4096
       direction                  = "Outbound"
@@ -1087,7 +1089,7 @@ module "nsg_pep" {
       source_address_prefix      = "*"
       destination_address_prefix = "*"
     }
-  }
+  } : {})
 
   subnet_associations = { (local.snet_pep) = module.network.subnet_ids[local.snet_pep] }
 }
@@ -1529,6 +1531,9 @@ module "package_storage" {
   storage_accounts = {
     (local.sa_name) = {
       public_network_access_enabled = var.allow_runner_ip
+
+      # A service SAS is signed with the account key, so that path needs shared keys on.
+      shared_access_key_enabled = var.package_sas_type == "service"
 
       network_rules = {
         default_action = "Deny"
@@ -1987,6 +1992,7 @@ module "logic_app_1_workflows" {
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
     container_name     = module.package_storage.containers["${local.sa_name}/${local.container}"].name
+    sas_type           = var.package_sas_type
   }
   package_blob_prefix = local.logic_app_1
 
@@ -2033,6 +2039,7 @@ module "logic_app_2_workflows" {
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
     container_name     = module.package_storage.containers["${local.sa_name}/${local.container}"].name
+    sas_type           = var.package_sas_type
   }
   package_blob_prefix = local.logic_app_2
 
@@ -2178,10 +2185,12 @@ module "automation_rule" {
 | <a name="input_allow_runner_ip"></a> [allow\_runner\_ip](#input\_allow\_runner\_ip) | Let the public IP of whatever runs Terraform reach the package account (firewall ip\_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase\_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, set allow\_subscription\_identities = false too to remove the remaining runner rule. The runner reaches the package through its private endpoint (see runner\_address\_prefixes). | `bool` | `true` | no |
 | <a name="input_allow_subscription_identities"></a> [allow\_subscription\_identities](#input\_allow\_subscription\_identities) | Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts, Key Vault and the internal DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow\_runner\_ip). | `bool` | `true` | no |
 | <a name="input_ase_mode"></a> [ase\_mode](#input\_ase\_mode) | What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table. | `string` | `"internal"` | no |
+| <a name="input_deny_other_outbound"></a> [deny\_other\_outbound](#input\_deny\_other\_outbound) | Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, which is the first step when a deployment is built up one control at a time. | `bool` | `true` | no |
 | <a name="input_deployed_branch"></a> [deployed\_branch](#input\_deployed\_branch) | Branch this was deployed from, for the tag module. | `string` | `"local"` | no |
 | <a name="input_deployed_repo"></a> [deployed\_repo](#input\_deployed\_repo) | Repository this was deployed from, for the tag module. | `string` | `"terraform-azapi-logic-app-standard-workflows"` | no |
 | <a name="input_loc"></a> [loc](#input\_loc) | Short region code used in resource names. | `string` | `"uks"` | no |
 | <a name="input_nsp_access_mode"></a> [nsp\_access\_mode](#input\_nsp\_access\_mode) | Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, for a live run that Enforced blocks unexpectedly. Private endpoint traffic is not subject to the perimeter in either mode. | `string` | `"Enforced"` | no |
+| <a name="input_package_sas_type"></a> [package\_sas\_type](#input\_package\_sas\_type) | How the package SAS is signed. user\_delegation (the default) uses the Azure CLI on the runner and leaves shared key access off on the package account. service is signed by ARM with the account key, for runners without the Azure CLI, and turns shared key access on for the package account only. | `string` | `"user_delegation"` | no |
 | <a name="input_runner_address_prefixes"></a> [runner\_address\_prefixes](#input\_runner\_address\_prefixes) | Address prefixes of a self-hosted runner inside the VNet or a peered one, allowed through the private endpoint subnet's NSG on 443 to upload the package. Use with allow\_runner\_ip = false; the runner's network also needs the privatelink.blob.core.windows.net zone. | `list(string)` | `[]` | no |
 | <a name="input_scm_ip_restriction_default_action"></a> [scm\_ip\_restriction\_default\_action](#input\_scm\_ip\_restriction\_default\_action) | External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if a live run fails the deploy with Deny, set Allow and say so in the run's findings. Internal mode leaves the scm site alone: it is on the internal load balancer. | `string` | `"Deny"` | no |
 | <a name="input_short"></a> [short](#input\_short) | Short organisation prefix used in resource names. | `string` | `"ldo"` | no |

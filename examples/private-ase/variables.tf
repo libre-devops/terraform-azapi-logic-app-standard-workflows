@@ -21,6 +21,12 @@ variable "ase_mode" {
   }
 }
 
+variable "deny_other_outbound" {
+  description = "Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, which is the first step when a deployment is built up one control at a time."
+  type        = bool
+  default     = true
+}
+
 variable "deployed_branch" {
   description = "Branch this was deployed from, for the tag module."
   type        = string
@@ -47,6 +53,17 @@ variable "nsp_access_mode" {
   validation {
     condition     = contains(["Enforced", "Learning"], var.nsp_access_mode)
     error_message = "nsp_access_mode must be Enforced or Learning."
+  }
+}
+
+variable "package_sas_type" {
+  description = "How the package SAS is signed. user_delegation (the default) uses the Azure CLI on the runner and leaves shared key access off on the package account. service is signed by ARM with the account key, for runners without the Azure CLI, and turns shared key access on for the package account only."
+  type        = string
+  default     = "user_delegation"
+
+  validation {
+    condition     = contains(["user_delegation", "service"], var.package_sas_type)
+    error_message = "package_sas_type must be user_delegation or service."
   }
 }
 
