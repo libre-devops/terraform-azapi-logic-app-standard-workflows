@@ -9,6 +9,11 @@ provider "azurerm" {
       prevent_deletion_if_contains_resources = false
     }
 
+    # The dedicated proof vault and its secrets must go with the test stack.
+    key_vault {
+      purge_soft_delete_on_destroy = true
+    }
+
     # azurerm only soft-deletes a Log Analytics workspace by default, and the next apply under the
     # same name within 14 days recovers it, custom table included. In the second live run (19 Dec
     # 2026) the data collection rule then failed on the recovered workspace's table with
@@ -24,6 +29,8 @@ provider "azurerm" {
   # Sentinel.
   resource_providers_to_register = concat([
     "Microsoft.Insights",
+    "Microsoft.KeyVault",
+    "Microsoft.ManagedIdentity",
     "Microsoft.Network",
     "Microsoft.OperationalInsights",
     "Microsoft.Storage",

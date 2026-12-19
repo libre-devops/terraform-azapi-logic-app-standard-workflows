@@ -1,11 +1,11 @@
 variable "allow_runner_ip" {
-  description = "Let the public IP of whatever runs Terraform reach the package account (firewall ip_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, the perimeter has no inbound rule, and the runner reaches the package through its private endpoint (see runner_address_prefixes)."
+  description = "Let the public IP of whatever runs Terraform reach the package account (firewall ip_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, set allow_subscription_identities = false too to remove the remaining runner rule. The runner reaches the package through its private endpoint (see runner_address_prefixes)."
   type        = bool
   default     = true
 }
 
 variable "allow_subscription_identities" {
-  description = "Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts and the DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow_runner_ip)."
+  description = "Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts, Key Vault and the internal DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow_runner_ip)."
   type        = bool
   default     = true
 }

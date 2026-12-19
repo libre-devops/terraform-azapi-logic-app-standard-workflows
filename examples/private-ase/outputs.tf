@@ -40,12 +40,12 @@ output "package_sha256" {
 }
 
 output "package_storage_account_name" {
-  description = "The deployment package account: public only for the runner's IP, or not at all with allow_runner_ip = false."
+  description = "The deployment package account. The runner perimeter profile controls access to its public endpoint."
   value       = local.sa_name
 }
 
 output "resource_group_name" {
-  description = "The resource group holding everything this example builds."
+  description = "The proof resource group. The flow log lives in the regional Network Watcher group."
   value       = local.rg_name
 }
 

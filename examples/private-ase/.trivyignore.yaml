@@ -12,7 +12,7 @@ misconfigurations:
       the example sets bypass None on purpose. Nothing here relies on a trusted-service exception:
       the ASE apps fetch the package through the account's blob private endpoint, whatever runs
       Terraform writes it from the one allow-listed IP (or through the private endpoint from
-      inside the VNet), and listServiceSas is a management-plane call. The account also sits in a
+      inside the VNet) and requests a user delegation key on that path. The account sits in a
       network security perimeter in Enforced mode, where Microsoft documents that trusted-service
       exceptions are not honoured at all. Scoped to downloaded module paths only, so it can never
       mask a finding in this example's own code.
