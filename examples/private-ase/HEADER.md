@@ -45,6 +45,19 @@ ASE is slow to create and bills at least one I1v2 instance an hour even when it 
 An ASE's load balancing mode is set when it is created, so changing `ase_mode` on a built
 environment replaces the ASE. Pick the mode before applying.
 
+The diagrams in this README are draw.io's, from
+[`docs/diagrams/private-ase.drawio`](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/private-ase.drawio):
+`just diagrams`, in the repository root, exports each page to `docs/diagrams/export` as an SVG with
+the diagram embedded, which GitHub shows and draw.io still edits.
+
+Internal mode, with each numbered arrow explained in the legend under it:
+
+![examples/private-ase, internal mode: what is in Azure](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Internal-mode.svg)
+
+External mode, drawn in full; red marks what differs from internal mode:
+
+![examples/private-ase, external mode: what is in Azure](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-External-mode.svg)
+
 ## Cost and time
 
 - **Time.** Microsoft Learn says an ASE v3 usually takes about an hour to create, and several hours
@@ -238,6 +251,10 @@ terraform apply \
 Changing `package_sas_type` on a deployed stack, in either direction, needs the two `-replace`
 options, so each app fetches its package again with the new signature.
 
+Each variable, its default, and what is open at each of the four steps:
+
+![The controls and their variables](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-The-controls.svg)
+
 ## External mode (Sentinel playbooks)
 
 A Sentinel playbook starts from the Microsoft Sentinel incident trigger, a managed webhook trigger.
@@ -327,6 +344,10 @@ terraform workspace new <name>
 terraform apply                         # internal mode
 terraform apply -var ase_mode=external  # or external mode
 ```
+
+Terraform orders one apply as below; the times are the ones in [Cost and time](#cost-and-time).
+
+![One apply, step by step](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-One-apply--step-by-step.svg)
 
 ## How to verify
 

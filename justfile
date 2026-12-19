@@ -91,6 +91,14 @@ test:
 docs:
     ./Sort-LdoTerraform.ps1 -IncludeExamples
 
+# draw.io's own exporter (draw.io desktop, packaged to export), for the diagrams' SVGs.
+# renovate: datasource=docker depName=docker.io/rlespinasse/drawio-export
+drawio_export := "docker.io/rlespinasse/drawio-export:v4.60.0@sha256:2c133c2bbb42ba97fb3c8aca83fd62be3927fef8c7caeba2673d4092b7f6c578"
+
+# Export each page of the diagrams in docs/diagrams as an SVG GitHub shows (docs/diagrams/export), with the diagram embedded so draw.io still edits it. Needs podman.
+diagrams:
+    podman run --rm -v "{{ justfile_directory() }}/docs/diagrams:/data:Z" -w /data {{ drawio_export }} --format svg --output export --embed-diagram --embed-svg-images --embed-svg-fonts false --border 10 .
+
 # Plan an example against the remote state. Example: just plan minimal
 plan stack="minimal":
     just _run plan {{ stack }} {{ workspace }}

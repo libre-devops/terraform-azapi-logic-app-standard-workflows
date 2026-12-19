@@ -348,7 +348,9 @@ registers none by default, and the host module moves to `~> 5.0` alongside.
   Environment v3 with private runtime storage, a private package fetch, private ingestion behind an
   Azure Monitor private link scope, an app-to-app call over the ASE's internal load balancer, NSGs
   and a network security perimeter. `ase_mode = "external"` builds a Microsoft Sentinel playbook on
-  an external ASE instead. Not in the self-test: an ASE bills from its first hour.
+  an external ASE instead. Not in the self-test: an ASE bills from its first hour. Its README draws
+  both modes, the apply order and the controls, from
+  [`docs/diagrams/private-ase.drawio`](./docs/diagrams/private-ase.drawio).
 
 ## Developing
 
