@@ -679,8 +679,10 @@ module "logic_app_standard" {
 
         ip_restriction_default_action = local.external ? "Deny" : null
         ip_restrictions = local.external ? [{
+          # App Service refuses a description longer than 64 characters, or one with a comma or
+          # a semicolon in it.
           name        = "SentinelAccess"
-          description = "Admits Microsoft Sentinel only: the playbook access restriction Microsoft documents."
+          description = "Admits only Microsoft Sentinel so it can run the playbook."
           action      = "Allow"
           priority    = 1
           service_tag = "AzureSentinel"
