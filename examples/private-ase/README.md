@@ -327,7 +327,7 @@ Sources:
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint; external mode: one `sites` endpoint for app 1 | `libre-devops/private-endpoint/azurerm` |
 | Package account with its `deployments` container | `libre-devops/storage-account/azurerm` |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
-| DCE (public access off, system-assigned identity) and logs ingestion DCR | [`terraform-azapi-data-collection`](https://github.com/libre-devops/terraform-azapi-data-collection) 5.0.0, by git tag |
+| DCE (public access off, system-assigned identity) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
 | Diagnostic settings into the workspace for the perimeter, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
@@ -1033,9 +1033,10 @@ module "application_insights" {
 # The data collection endpoint the workflows post to, with its public endpoint off, and the
 # logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
 # the DCR, hence the depends_on. The azapi module, because azurerm has no identity for an
-# endpoint, and the perimeter needs one. It is pinned by git tag until it is on the Registry.
+# endpoint, and the perimeter needs one.
 module "data_collection" {
-  source = "git::https://github.com/libre-devops/terraform-azapi-data-collection.git?ref=5.0.0"
+  source  = "libre-devops/data-collection/azapi"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -1509,15 +1510,46 @@ module "package_writer" {
   }
 }
 
+# App 2's role on app 1: a custom role holding only the trigger callback URL action. The nearest
+# built-in role, Logic Apps Standard Operator, carries Microsoft.Web/sites/hostruntime/*, which is
+# every workflow's callback URL and run history on the app, plus start, stop and site write.
+# Creating a role definition needs Microsoft.Authorization/roleDefinitions/write on the resource
+# group (Owner; User Access Administrator is not enough). Role names are unique per tenant, so the
+# name carries the resource group's.
+locals {
+  peer_caller_role = "Logic App Standard callback URL reader (${local.rg_name})"
+}
+
+module "peer_caller_role" {
+  source  = "libre-devops/role-assignment/azurerm"
+  version = "~> 5.1"
+
+  role_definitions = {
+    (local.peer_caller_role) = {
+      scope       = module.rg.ids[local.rg_name]
+      description = "Lists a Logic App Standard workflow trigger's callback URL through ARM, and nothing else."
+      permissions = {
+        actions = ["Microsoft.Web/sites/hostruntime/webhooks/api/workflows/triggers/listCallbackUrl/action"]
+      }
+    }
+  }
+}
+
+# A new custom role takes a short while to become assignable (RBAC replication), so the assignment
+# below waits for it rather than failing the first apply.
+resource "time_sleep" "peer_caller_role" {
+  create_duration = "60s"
+
+  triggers = {
+    role_definition_id = module.peer_caller_role.role_definition_ids[local.peer_caller_role]
+  }
+}
+
 # What the apps' identities may do:
 #   - both post rows to the DCR (Monitoring Metrics Publisher on the DCR is the logs ingestion
 #     role);
-#   - app 2 asks ARM for app 1's trigger callback URL. Logic Apps Standard Operator is the
-#     narrowest built-in role with the listCallbackUrl action (through
-#     Microsoft.Web/sites/hostruntime/*), scoped to app 1 only. It also carries start, stop and
-#     site write on that one app; a custom role holding only
-#     Microsoft.Web/sites/hostruntime/webhooks/api/workflows/triggers/listCallbackUrl/action is
-#     tighter where custom roles are allowed.
+#   - app 2 asks ARM for app 1's trigger callback URL, with the custom role above, scoped to app 1
+#     only.
 module "app_roles" {
   source  = "libre-devops/role-assignment/azurerm"
   version = "~> 5.0"
@@ -1535,7 +1567,7 @@ module "app_roles" {
     "peer-caller" = {
       scope          = module.logic_app_standard.logic_app_ids[local.logic_app_1]
       principal_ids  = [module.logic_app_standard.identity_principal_ids[local.logic_app_2].system_assigned]
-      role_names     = ["Logic Apps Standard Operator"]
+      role_ids       = [time_sleep.peer_caller_role.triggers.role_definition_id]
       principal_type = "ServicePrincipal"
     }
   }
@@ -1808,7 +1840,7 @@ module "automation_rule" {
 | <a name="module_application_insights"></a> [application\_insights](#module\_application\_insights) | libre-devops/application-insights/azurerm | ~> 5.1 |
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
 | <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
-| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | git::https://github.com/libre-devops/terraform-azapi-data-collection.git | 5.0.0 |
+| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azapi | ~> 5.0 |
 | <a name="module_diagnostics"></a> [diagnostics](#module\_diagnostics) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
 | <a name="module_log_analytics"></a> [log\_analytics](#module\_log\_analytics) | libre-devops/log-analytics-workspace/azurerm | ~> 5.1 |
 | <a name="module_logic_app_1_workflows"></a> [logic\_app\_1\_workflows](#module\_logic\_app\_1\_workflows) | ../../ | n/a |
@@ -1824,6 +1856,7 @@ module "automation_rule" {
 | <a name="module_package_private_endpoint"></a> [package\_private\_endpoint](#module\_package\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_package_storage"></a> [package\_storage](#module\_package\_storage) | libre-devops/storage-account/azurerm | ~> 5.1 |
 | <a name="module_package_writer"></a> [package\_writer](#module\_package\_writer) | libre-devops/role-assignment/azurerm | ~> 5.0 |
+| <a name="module_peer_caller_role"></a> [peer\_caller\_role](#module\_peer\_caller\_role) | libre-devops/role-assignment/azurerm | ~> 5.1 |
 | <a name="module_private_dns_zone"></a> [private\_dns\_zone](#module\_private\_dns\_zone) | libre-devops/private-dns-zone/azurerm | ~> 5.2 |
 | <a name="module_rg"></a> [rg](#module\_rg) | libre-devops/rg/azurerm | ~> 5.0 |
 | <a name="module_runner_ip"></a> [runner\_ip](#module\_runner\_ip) | libre-devops/get-ip-address/external | ~> 4.0 |
@@ -1839,6 +1872,7 @@ module "automation_rule" {
 | Name | Type |
 | ---- | ---- |
 | [time_sleep.package_writer](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
+| [time_sleep.peer_caller_role](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
 | [time_sleep.sentinel_roles](https://registry.terraform.io/providers/hashicorp/time/latest/docs/resources/sleep) | resource |
 | [azuread_service_principal.sentinel](https://registry.terraform.io/providers/hashicorp/azuread/latest/docs/data-sources/service_principal) | data source |
 | [azurerm_client_config.current](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/client_config) | data source |

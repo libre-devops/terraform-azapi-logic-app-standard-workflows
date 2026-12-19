@@ -327,7 +327,7 @@ Sources:
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint; external mode: one `sites` endpoint for app 1 | `libre-devops/private-endpoint/azurerm` |
 | Package account with its `deployments` container | `libre-devops/storage-account/azurerm` |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
-| DCE (public access off, system-assigned identity) and logs ingestion DCR | [`terraform-azapi-data-collection`](https://github.com/libre-devops/terraform-azapi-data-collection) 5.0.0, by git tag |
+| DCE (public access off, system-assigned identity) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
 | Diagnostic settings into the workspace for the perimeter, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
