@@ -125,7 +125,7 @@ account. A new role assignment can take several minutes to take effect.
 | A pipeline that already stages the zip | Set `package_uri` and omit `package_storage` | The caller supplies a reachable HTTPS URL and controls its lifetime. Terraform stores the supplied URI, including any credentials, in state. |
 
 The default uses [Azure CLI user delegation](https://learn.microsoft.com/azure/storage/blobs/storage-blob-user-delegation-sas-create-cli):
-`az storage blob generate-sas --account-name <account> --blob-url <blob> --as-user --auth-mode login`.
+`az storage blob generate-sas --account-name <account> --container-name <container> --name <blob> --as-user --auth-mode login`.
 A container-scoped grant alone cannot request a delegation key. The default lifetime is two
 hours from apply. Set `sas_expiry_hours` on `package_storage` to change it. User delegation
 keys have a maximum lifetime of seven days.

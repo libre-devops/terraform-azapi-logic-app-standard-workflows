@@ -130,13 +130,19 @@ locals {
 locals {
   sas_expiry = local.build_package ? timeadd(terraform.applying ? timestamp() : plantimestamp(), local.sas_expiry_hours_str) : null
 
-  # --account-name as well as --blob-url: the CLI builds its client from the account name and
-  # reads only the container and blob from the URL. With the URL alone it stops with "Please provide
-  # storage account name or connection string" (Azure CLI 2.90.0), before any call to Azure.
+  # The blob is named by account, container and name. --blob-url does not work with a login: on
+  # that path the CLI passes its own credential object to BlobClient.from_blob_url, which raises
+  # "Unsupported credential" once the user delegation key has been fetched (Azure CLI 2.90.0,
+  # generate_sas_blob_uri).
+  #
+  # The name is conditional on the uploaded blob's URL, which is unknown until a new blob exists.
+  # The argument list is therefore unknown until then, and that keeps the command out of the plan
+  # for a new package (see the resource below).
   delegation_arguments = local.user_delegation_sas ? [
     "storage", "blob", "generate-sas",
     "--account-name", local.storage.resource_name,
-    "--blob-url", azurerm_storage_blob.package[0].url,
+    "--container-name", var.package_storage.container_name,
+    "--name", azurerm_storage_blob.package[0].url != "" ? local.package_blob_name : "",
     "--permissions", "r",
     "--https-only",
     "--expiry", formatdate("YYYY-MM-DD'T'hh:mm'Z'", local.sas_expiry),
@@ -197,8 +203,8 @@ resource "azurerm_storage_blob" "package" {
 # CLI is the signer. The resource is ephemeral and its only consumer is a write-only argument, so
 # the token never reaches the plan or the state.
 #
-# It takes the blob URL, which is unknown until a new blob is uploaded: for a new package the
-# command therefore runs during the apply, after the upload (which is the proof that the runner's
+# Its blob name argument is unknown until a new blob is uploaded: for a new package the command
+# therefore runs during the apply, after the upload (which is the proof that the runner's
 # data-plane role has propagated). For an unchanged package it runs during the plan too, and that
 # token is thrown away.
 #

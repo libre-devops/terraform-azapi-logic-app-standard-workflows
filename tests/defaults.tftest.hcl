@@ -288,9 +288,10 @@ run "delegation_is_the_default" {
   assert {
     condition = (
       local.user_delegation_sas && !local.service_sas &&
-      slice(local.delegation_arguments, 0, 11) == tolist([
-        "storage", "blob", "generate-sas", "--account-name", "stldouksprd001", "--blob-url", output.package_uri, "--permissions", "r", "--https-only", "--expiry"
+      slice(local.delegation_arguments, 0, 13) == tolist([
+        "storage", "blob", "generate-sas", "--account-name", "stldouksprd001", "--container-name", "deployments", "--name", output.package_blob_name, "--permissions", "r", "--https-only", "--expiry"
       ]) &&
+      !contains(local.delegation_arguments, "--blob-url") &&
       contains(local.delegation_arguments, "--as-user") &&
       contains(local.delegation_arguments, "login") &&
       length(data.azapi_resource.package_account) == 0 &&
