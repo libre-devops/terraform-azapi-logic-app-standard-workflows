@@ -315,8 +315,10 @@ Route tables on an ASE v3 subnet are supported: Learn says you can set them with
 send all outbound application traffic to an egress firewall such as Azure Firewall, which must then
 allow the apps' dependencies
 ([network routing](https://learn.microsoft.com/azure/app-service/environment/networking#network-routing)).
-Learn's ASE pages do not say whether replies from the external inbound address follow a 0.0.0.0/0
-route, so test the Sentinel trigger before relying on one in external mode.
+With 0.0.0.0/0 sent to next hop None on the ASE subnet, Sentinel's call still ran the playbook on
+the external inbound address while the apps' own outbound calls timed out: replies on that address
+do not follow the subnet's default route. Learn does not document this, and a firewall as the next
+hop was not tested.
 
 ![examples/private-ase, external mode: every network boundary, ingress](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Network-boundary--ingress.svg)
 
