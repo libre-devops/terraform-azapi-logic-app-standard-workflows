@@ -52,7 +52,9 @@ Read this before applying.
   resource's 6 hour delete timeout. If `terraform destroy` is still on the ASE long after the
   activity log shows `Microsoft.Web/hostingEnvironments/delete` succeeded, interrupt it once
   (Ctrl+C, so it saves state) and run `terraform destroy` again: the refresh finds the ASE gone,
-  and the subnets, VNet and resource group follow in under 2 minutes.
+  and the subnets, VNet and resource group follow in under 2 minutes. The third run caught the
+  cause in a provider debug log: once the ASE is gone, its delete operation URL answers 404 and
+  the provider keeps polling (see [Live runs](#live-runs)).
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices from the
@@ -529,25 +531,88 @@ Sources:
 [SentinelHealth columns](https://learn.microsoft.com/azure/sentinel/health-table-reference),
 [Access restriction 403](https://learn.microsoft.com/azure/app-service/app-service-ip-restrictions).
 
+## Live runs
+
+Three internal-mode runs in UK South with Terraform 1.17.3 and azurerm 5.16.0, each destroyed
+straight after. External mode has not been run.
+
+| Run | Apply (UTC) | Code | Result |
+|---|---|---|---|
+| 1 | 18 December 2026, 20:14 to 20:44 | Example `1da4b44`, host module 5.1.1 | 104 resources. The hosts stayed in Error until `FUNCTIONS_WORKER_RUNTIME = dotnet` was set by hand; every check passed after that. The destroy hung on the ASE for 152 minutes and finished with a second destroy. |
+| 2 | 19 December 2026, 00:02 to 00:33 | Example `a1c47c6`, host module 5.1.2 | Failed at 60 of 104 resources: the DCR was refused with `InvalidOutputTable`. The ASE built in 12 minutes 55 seconds on private subnets. The destroy finished cleanly; Azure deleted the ASE in 8 minutes 21 seconds. |
+| 3 | 19 December 2026, 01:06 to 01:38 | Example `8db0768`, host module 5.1.2 | 104 resources, exit 0, every check passed with no manual step. The destroy hung on the ASE again and finished with a second destroy. Nothing was left. |
+
+### What the runs proved (internal mode)
+
+- ARM ZipDeploy reaches the Kudu site of an app on an internal ASE (status 4 on both apps, runs 1
+  and 3), and the apps fetch the package through the blob private endpoint: the package account
+  admits no public address but the runner's.
+- The ASE builds on a private subnet (default outbound access off on both subnets, run 2 and 3),
+  with the NSGs in place, and app 2 still reaches ARM from it (the `call-peer` workflow).
+- Rows reach the workspace through the DCE and the private link scope with ingestion private only:
+  a `private-proof` row from each app and a `called by <app 2>` row from app 1, first visible 5 to
+  7 minutes after the runs.
+- The callback URL's host is the ASE domain, resolves to the internal load balancer, and its
+  certificate is accepted by the HTTP action (`call-peer` and `called-by-peer` Succeeded).
+- The perimeter in Enforced mode lets the runner's upload and queries in and leaves the private
+  endpoints alone (run 1: `NspPrivateInboundAllowed` for both runtime accounts,
+  `NspPublicInboundPerimeterRulesAllowed` for the runner, no Denied rows).
+- The ARM `hostruntime` path (workflow runs, host status, `listCallbackUrl`) answers for apps on
+  an internal ASE, which Sentinel relies on in external mode.
+- The subscription has Isolated v2 capacity in UK South.
+
+Not checked: that Application Insights telemetry follows the private link scope path.
+
+### Findings
+
+1. **`FUNCTIONS_WORKER_RUNTIME = dotnet` is required on the ASE, and azurerm never sets it.**
+   Without it every host failed with "Could not load type
+   'System.Runtime.InteropServices.OSPlatform'". Learn's host settings page lists it as required
+   for every Standard app. Fixed by default in the host module 5.1.2; run 3 needed no manual step.
+2. **Application Insights creates two resources outside state** (a smart detector rule and an
+   action group) that block the resource group delete. The provider block sets
+   `prevent_deletion_if_contains_resources = false`.
+3. **A soft-deleted workspace comes back with its old table.** azurerm only soft-deletes a
+   workspace by default, and an apply under the same name within 14 days recovers it. In run 2 the
+   DCR then failed with `InvalidOutputTable` on the recovered table. The provider block now purges
+   the workspace on destroy; run 3 built the DCR in 4 seconds on a new workspace.
+4. **The ASE delete hang is a race in azurerm's poller.** azurerm deletes the ASE, gets HTTP 202
+   with a `Location` header at `.../hostingEnvironments/<ase>/operations/<id>`, and polls it every
+   20 seconds. That URL is a child of the ASE. Run 2: HTTP 202 23 times, then HTTP 200 with an
+   empty body, done. Run 3: HTTP 202 from 01:49:20, then HTTP 404 `ResourceNotFound` for the ASE
+   from 01:56:30, because the ASE was already gone, and azurerm treats a 404 as still in progress,
+   so it would have polled for its 6 hour delete timeout. Interrupt once and destroy again (see
+   [Cost and time](#cost-and-time)). The ASE module limits the wait to 90 minutes from 5.1.0, and
+   the azapi ASE module deletes through a different poller.
+5. **Timings.** ASE create 10 minutes 32 seconds to 12 minutes 55 seconds (Learn: "usually about an
+   hour"). Plan and apps on the ASE 16 minutes 40 seconds to 17 minutes 54 seconds (Learn: "about
+   20 minutes"). Whole apply about 30 minutes. ASE delete in Azure 7 to 8.5 minutes (Learn
+   publishes no figure).
+6. **Security gaps found after run 3.** Run 3 proved the private path, but a review of the live
+   environment found the design was not as secure as it claims:
+   - ASE internal encryption was off. The ASE module turns it on by default from 5.1.0.
+   - The storage accounts, the workspace and the DCE had no managed identity, which a network
+     security perimeter needs for intra-perimeter access. Each module now adds a system-assigned
+     identity by default; the DCE comes from `terraform-azapi-data-collection`. The ASE had none
+     either; its modules add one by default (an ASE uses it to read a custom domain suffix
+     certificate from Key Vault).
+   - Only the perimeter had diagnostic settings. Every resource with logs or metrics now sends
+     them to the workspace.
+   - Shared key access was on in all three storage accounts. The storage-account module turns it
+     off by default from 5.2.0. The runtime accounts still need a key (azurerm's Logic App
+     Standard resource takes host storage only by key or Key Vault connection string), and the
+     package account still needs one (the package SAS is a service SAS). Both are open.
+   - There is no Key Vault. Open.
+
+   None of these fixes has been through a live run yet. An independent review against Microsoft's
+   security baselines on 19 December 2026 also found these, all open: Learn allows keyless host
+   storage for Standard on an ASE v3 (a user-assigned identity and `AzureWebJobsStorage__*`
+   settings), which azurerm cannot configure; outbound traffic from the ASE subnet is not
+   restricted; there are no VNet flow logs; the workspace allows local (key) authentication; and
+   app 2's role on app 1 (Logic Apps Standard Operator) is broader than the one callback URL it
+   needs.
+
 ## What only a live run proves
-
-Validated and planned against a real subscription on 18 December 2026: 104 resources in internal
-mode, 111 in external mode. Never applied. These rest on Microsoft's documentation, not an observed
-run.
-
-Both modes:
-
-- that ARM ZipDeploy reaches the Kudu site of an app on an ASE, and that the apps fetch the package
-  through the blob private endpoint;
-- that the ASE builds on this subnet with default outbound access on and the NSGs in place;
-- that rows reach the workspace through the DCE and the private link scope with ingestion private
-  only, and that Application Insights telemetry follows the same path;
-- that the callback URL's host is the ASE domain, resolves to the internal load balancer, and
-  presents a certificate the HTTP action accepts;
-- that the perimeter in Enforced mode lets the upload and the queries in from the runner's IP and
-  leaves the private endpoints alone, and that Application Insights data still lands in a
-  workspace inside the perimeter;
-- that the subscription has Isolated v2 capacity in UK South.
 
 External mode, which a run would prove or disprove:
 
