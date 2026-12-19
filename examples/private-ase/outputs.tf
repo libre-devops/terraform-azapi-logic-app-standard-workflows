@@ -31,6 +31,11 @@ output "logs_ingestion_uri" {
   value       = local.logs_ingestion_uri
 }
 
+output "outside_workspace_guid" {
+  description = "The workspace (customer) id of the workspace outside the perimeter, which holds metrics and the resource logs of everything that is not a perimeter member. In external mode it is the main workspace."
+  value       = module.log_analytics.workspace_guids[local.diag_law_name]
+}
+
 output "package_sha256" {
   description = "Map of app name to its deployed package hash: the promotion and rollback record."
   value = {
@@ -44,13 +49,18 @@ output "package_storage_account_name" {
   value       = local.sa_name
 }
 
+output "perimeter_workspace_guid" {
+  description = "The workspace (customer) id of the workspace inside the perimeter, which holds the perimeter's access logs and its members' resource logs. In internal mode it is the main workspace."
+  value       = module.log_analytics.workspace_guids[local.nsp_law_name]
+}
+
 output "resource_group_name" {
   description = "The example's resource group. The flow log lives in the regional Network Watcher group."
   value       = local.rg_name
 }
 
 output "workspace_guid" {
-  description = "The Log Analytics workspace (customer) id, for az monitor log-analytics query."
+  description = "The main Log Analytics workspace (customer) id, for az monitor log-analytics query: the proof rows and, in external mode, Microsoft Sentinel."
   value       = module.log_analytics.workspace_guids[local.law_name]
 }
 

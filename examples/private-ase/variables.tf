@@ -45,6 +45,12 @@ variable "loc" {
   default     = "uks"
 }
 
+variable "monitor_private_link" {
+  description = "Reach Azure Monitor through an Azure Monitor private link scope (the default): the DCE, the main workspace and Application Insights take ingestion only through the scope's private endpoint. false builds no scope, private endpoint or Azure Monitor private DNS zone: the three accept ingestion on their public endpoints, authenticated with Microsoft Entra ID, the ASE subnet's NSG allows HTTPS to the AzureMonitor service tag, and the main workspace and the DCE stay outside the perimeter. Use false where the virtual network shares its private DNS with other networks: a scope's zones answer for every Azure Monitor resource, not only the ones in the scope."
+  type        = bool
+  default     = true
+}
+
 variable "nsp_access_mode" {
   description = "Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, which helps to find a request that Enforced blocks. Private endpoint traffic is not subject to the perimeter in either mode."
   type        = string
@@ -74,7 +80,7 @@ variable "runner_address_prefixes" {
 }
 
 variable "scm_ip_restriction_default_action" {
-  description = "External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if the deploy fails with Deny, set Allow. Internal mode leaves the scm site alone: it is on the internal load balancer."
+  description = "External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. The ARM ZipDeploy this example uses works with Deny; set Allow if a deploy of your own fails with it. Internal mode leaves the scm site alone: it is on the internal load balancer."
   type        = string
   default     = "Deny"
 

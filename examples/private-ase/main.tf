@@ -29,7 +29,7 @@ locals {
   ase_name  = "ase-${var.short}-${var.loc}-${terraform.workspace}-002"
   plan_name = "asp-${var.short}-${var.loc}-${terraform.workspace}-002"
 
-  # The ASE's domain suffix, every app's default host name being <app>.<suffix>. Learn gives one per
+  # The ASE's domain suffix, every app's default host name being <app>.<suffix>. There is one per
   # VIP type: <name>.appserviceenvironment.net for an internal ASE, <name>.p.azurewebsites.net for
   # an external one.
   ase_zone = local.external ? "${local.ase_name}.p.azurewebsites.net" : "${local.ase_name}.appserviceenvironment.net"
@@ -58,6 +58,18 @@ locals {
   ampls_name = "ampls-${var.short}-${var.loc}-${terraform.workspace}-002"
   nsp_name   = "nsp-${var.short}-${var.loc}-${terraform.workspace}-002"
 
+  # The main workspace and the DCE are inside the perimeter only where they can be: not in external
+  # mode, where Microsoft Sentinel is enabled on the workspace, and not without the private link
+  # scope, where the apps reach the DCE on its public endpoint.
+  monitor_outside = local.external || !var.monitor_private_link
+
+  # Two workspaces, because a perimeter decides what a workspace can receive (see the diagnostics
+  # below): one inside the perimeter and one outside. Where the main workspace is inside, the
+  # second one is outside, and the other way round.
+  second_law_name = "${local.monitor_outside ? "law-nsp" : "law-diag"}-${var.short}-${var.loc}-${terraform.workspace}-002"
+  nsp_law_name    = local.monitor_outside ? local.second_law_name : local.law_name
+  diag_law_name   = local.monitor_outside ? local.law_name : local.second_law_name
+
   address_space = "10.40.0.0/23"
   ase_prefix    = "10.40.0.0/24"
   pep_prefix    = "10.40.1.0/25"
@@ -66,23 +78,26 @@ locals {
   proof_table  = "LogicAppPrivateProof_CL"
   proof_stream = "Custom-${local.proof_table}"
 
-  # Storage (blob, file, queue, table) for the runtime and package accounts; the Azure Monitor
-  # private link scope's five (blob is shared with storage); the vault and the ASE domain.
+  # Storage (blob, file, queue, table) for the runtime and package accounts; the vault and the ASE
+  # domain; and, with the Azure Monitor private link scope, its five (blob is shared with storage).
+  # Without the scope its zones must not exist: a linked Azure Monitor zone answers for every
+  # Azure Monitor resource, in the scope or not.
   # Internal mode: the ASE's own zone, which makes its apps and their scm sites resolve to the
   # internal load balancer. External mode: an external ASE's apps are in public DNS already, so
   # the only zone is app 1's own host name, pointing at its private endpoint for app 2's calls.
-  private_dns_zones = [
-    "privatelink.agentsvc.azure-automation.net",
+  private_dns_zones = concat([
     "privatelink.blob.core.windows.net",
     "privatelink.file.core.windows.net",
-    "privatelink.monitor.azure.com",
-    "privatelink.ods.opinsights.azure.com",
-    "privatelink.oms.opinsights.azure.com",
     "privatelink.queue.core.windows.net",
     "privatelink.table.core.windows.net",
     "privatelink.vaultcore.azure.net",
     local.external ? local.app_1_host : local.ase_zone,
-  ]
+    ], var.monitor_private_link ? [
+    "privatelink.agentsvc.azure-automation.net",
+    "privatelink.monitor.azure.com",
+    "privatelink.ods.opinsights.azure.com",
+    "privatelink.oms.opinsights.azure.com",
+  ] : [])
 
   # Logs ingestion API: <DCE logs ingestion endpoint>/dataCollectionRules/<DCR immutable id>/
   # streams/<stream>?api-version=2023-01-01. It goes into an app setting, so the workflows read it
@@ -147,7 +162,7 @@ module "network" {
 
   subnets = {
     # The ASE's own subnet: delegated, nothing else in it, /24 as Microsoft recommends. Private (no
-    # default outbound access) by the network module's default; Learn says that setting does not
+    # default outbound access) by the network module's default; that setting does not
     # apply to a subnet delegated to a PaaS service, so the ASE keeps its own outbound addresses.
     (local.snet_ase) = {
       address_prefixes = [local.ase_prefix]
@@ -206,8 +221,7 @@ module "nsg_ase" {
       destination_address_prefix = local.ase_prefix
     }
 
-    # Learn (Standard with private endpoints, outbound ports): TCP 20000-30000 between the Standard
-    # nodes, needed once the plan has more than one instance.
+    # TCP 20000-30000 between the Standard nodes, needed once the plan has more than one instance.
     "AllowWorkerTrafficWithinAseSubnet" = {
       priority                   = 130
       direction                  = "Inbound"
@@ -220,8 +234,7 @@ module "nsg_ase" {
     }
 
     # The ASE's own subnet: app 2 to app 1 over the internal load balancer, node-to-node traffic
-    # (Learn, Standard private endpoint ports: 20000-30000), and the ASE's infrastructure, which Learn
-    # says scales inside this subnet (ASE networking, subnet requirements).
+    # (TCP 20000-30000), and the ASE's infrastructure, which scales inside this subnet.
     "AllowWithinAseSubnetOutbound" = {
       priority                   = 200
       direction                  = "Outbound"
@@ -235,8 +248,7 @@ module "nsg_ase" {
 
     # Every private endpoint: runtime storage (443, and 445 for the content share), the package
     # blob, Key Vault, the Azure Monitor private link scope (DCE and Application Insights) and, in
-    # external mode, app 1's sites endpoint. Learn (Standard private endpoint ports; private storage
-    # on an ASE).
+    # external mode, app 1's sites endpoint.
     "AllowPrivateEndpointsOutbound" = {
       priority                   = 210
       direction                  = "Outbound"
@@ -248,8 +260,7 @@ module "nsg_ase" {
       destination_address_prefix = local.pep_prefix
     }
 
-    # Managed identity tokens. Learn (ASE networking, network routing) lists the identity endpoint,
-    # "for example Microsoft Entra ID", among an app's dependencies.
+    # Managed identity tokens: the identity endpoint is one of an app's outbound dependencies.
     "AllowEntraIdOutbound" = {
       priority                   = 220
       direction                  = "Outbound"
@@ -261,8 +272,7 @@ module "nsg_ase" {
       destination_address_prefix = "AzureActiveDirectory"
     }
 
-    # App 2's call-peer workflow asks management.azure.com for app 1's callback URL. Learn (service
-    # tags): AzureResourceManager, outbound.
+    # App 2's call-peer workflow asks management.azure.com for app 1's callback URL.
     "AllowArmOutbound" = {
       priority                   = 230
       direction                  = "Outbound"
@@ -287,9 +297,9 @@ module "nsg_ase" {
       destination_address_prefix = "*"
     }
     } : {}, local.external ? {
-    # External mode: the Microsoft Sentinel connection runs in the managed connector service. Learn
-    # (Standard outbound through VNet integration): allow "all managed connector IP addresses" in the
-    # region; the AzureConnectors tag can be regional (service tags).
+    # External mode: the Microsoft Sentinel connection runs in the managed connector service, so the
+    # subnet has to reach every managed connector address in the region. The AzureConnectors tag
+    # can be regional.
     "AllowManagedConnectorsOutbound" = {
       priority                   = 240
       direction                  = "Outbound"
@@ -311,7 +321,20 @@ module "nsg_ase" {
       source_address_prefix      = "AzureSentinel"
       destination_address_prefix = local.ase_prefix
     }
-  } : {})
+    } : {}, var.monitor_private_link ? {} : {
+    # Without the private link scope the DCE and Application Insights are reached on their public
+    # endpoints, which the AzureMonitor service tag covers.
+    "AllowAzureMonitorOutbound" = {
+      priority                   = 250
+      direction                  = "Outbound"
+      access                     = "Allow"
+      protocol                   = "Tcp"
+      source_port_range          = "*"
+      destination_port_range     = "443"
+      source_address_prefix      = local.ase_prefix
+      destination_address_prefix = "AzureMonitor"
+    }
+  })
 
   subnet_associations = { (local.snet_ase) = module.network.subnet_ids[local.snet_ase] }
 }
@@ -400,8 +423,8 @@ module "private_dns_zone" {
 # The ASE. Internal mode: its apps have no public endpoint at all; they answer on the internal load
 # balancer's IP in the ASE subnet, and so do their scm (Kudu) sites. External mode (load balancing
 # mode None): the apps and scm sites answer on a public inbound address and are put into public
-# DNS by the platform, and private endpoints are allowed for apps, which Learn requires before an
-# app on an ASE v3 can have one.
+# DNS by the platform, and private endpoints are allowed for apps, which an app on an ASE v3 needs
+# before it can have one.
 #
 # 5.0.1 or later: its outputs wait for the ASE's networking configuration write, so the plan is
 # created only after that write has finished. A plan whose create overlaps a write on its ASE can
@@ -437,9 +460,10 @@ module "log_analytics" {
   tags              = module.tags.tags
 
   log_analytics_workspaces = {
+    # Ingestion from public networks is off while the private link scope carries it.
     (local.law_name) = {
       retention_in_days              = 30
-      internet_ingestion_access_type = "Disabled"
+      internet_ingestion_access_type = var.monitor_private_link ? "Disabled" : "Enabled"
       internet_query_access_type     = "Enabled"
 
       custom_tables = [
@@ -454,11 +478,19 @@ module "log_analytics" {
         }
       ]
     }
+
+    # The second workspace takes diagnostic settings only, so ingestion from the internet is off.
+    (local.second_law_name) = {
+      retention_in_days              = 30
+      internet_ingestion_access_type = "Disabled"
+      internet_query_access_type     = "Enabled"
+    }
   }
 }
 
 # Workspace-based Application Insights for both apps: Entra ingestion only (no instrumentation
-# key), and no ingestion from the internet, so the apps' telemetry also goes through the scope.
+# key). With the private link scope there is no ingestion from the internet, so the apps'
+# telemetry also goes through the scope.
 module "application_insights" {
   source  = "libre-devops/application-insights/azurerm"
   version = "~> 5.1"
@@ -471,15 +503,16 @@ module "application_insights" {
   application_insights = {
     (local.appi_name) = {
       application_type           = "web"
-      internet_ingestion_enabled = false
+      internet_ingestion_enabled = !var.monitor_private_link
       internet_query_enabled     = true
     }
   }
 }
 
-# The data collection endpoint the workflows post to, with its public endpoint off, and the
-# logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
-# the DCR, hence the depends_on.
+# The data collection endpoint the workflows post to, with its public endpoint off while the
+# private link scope carries the calls, and the logs ingestion DCR that maps the stream onto the
+# custom table. The table has to exist before the DCR, hence the depends_on. Either way a call
+# needs a Microsoft Entra token and the Monitoring Metrics Publisher role on the DCR.
 module "data_collection" {
   source  = "libre-devops/data-collection/azurerm"
   version = "~> 5.2"
@@ -490,8 +523,8 @@ module "data_collection" {
 
   data_collection_endpoints = {
     (local.dce_name) = {
-      description                   = "Logs ingestion for the private ASE proof, reached only through the private link scope."
-      public_network_access_enabled = false
+      description                   = "Logs ingestion for the private ASE proof."
+      public_network_access_enabled = !var.monitor_private_link
     }
   }
 
@@ -533,6 +566,10 @@ module "data_collection" {
 
 # The Azure Monitor private link scope: ingestion private only (the DCE, the workspace and
 # Application Insights take data only through the scope's private endpoint), queries open.
+#
+# monitor_private_link = false builds neither the scope nor its endpoint and zones. The scope's
+# private DNS zones answer for every Azure Monitor resource, so in a network whose private DNS is
+# shared a scope changes how every workload on that DNS reaches Azure Monitor (see the header).
 module "monitor_private_link_scope" {
   source  = "libre-devops/monitor-private-link-scope/azurerm"
   version = "~> 5.0"
@@ -540,18 +577,18 @@ module "monitor_private_link_scope" {
   resource_group_id = module.rg.ids[local.rg_name]
   tags              = module.tags.tags
 
-  private_link_scopes = {
+  private_link_scopes = var.monitor_private_link ? {
     (local.ampls_name) = {
       ingestion_access_mode = "PrivateOnly"
       query_access_mode     = "Open"
     }
-  }
+  } : {}
 
-  scoped_services = {
+  scoped_services = var.monitor_private_link ? {
     (local.law_name)  = { scope = local.ampls_name, linked_resource_id = module.log_analytics.workspace_ids[local.law_name] }
     (local.dce_name)  = { scope = local.ampls_name, linked_resource_id = module.data_collection.data_collection_endpoint_ids[local.dce_name] }
     (local.appi_name) = { scope = local.ampls_name, linked_resource_id = module.application_insights.ids[local.appi_name] }
-  }
+  } : {}
 }
 
 # The scope's private endpoint. The module's zone table registers it in all five Azure Monitor
@@ -568,7 +605,7 @@ module "monitor_private_endpoint" {
 
   private_dns_zone_ids_by_name = module.private_dns_zone.private_dns_zone_ids
 
-  private_endpoints = {
+  private_endpoints = var.monitor_private_link ? {
     "ampls" = {
       subnet_id           = module.network.subnet_ids[local.snet_pep]
       auto_dns_zone_group = true
@@ -577,7 +614,7 @@ module "monitor_private_endpoint" {
         subresource_names              = ["azuremonitor"]
       }
     }
-  }
+  } : {}
 }
 
 # The host writes each storage connection string over ARM. Each app reads only its own
@@ -629,7 +666,7 @@ module "vault_private_endpoint" {
 #
 # External mode sets each app's access restrictions to Microsoft's documented playbook pattern:
 # public access on, unmatched traffic denied, and one Allow rule for the AzureSentinel service
-# tag. public_network_access is set explicitly because Learn says an unset value turns public
+# tag. public_network_access is set explicitly because an unset value turns public
 # access off once the app has a private endpoint, which app 1 has in this mode. The scm site
 # denies everything public by default (scm_ip_restriction_default_action) and does not inherit the
 # main site's rules, so Sentinel's address range is not let into Kudu.
@@ -724,12 +761,12 @@ module "storage_private_endpoints" {
   }
 }
 
-# External mode only: a private endpoint for app 1 (the sites sub-resource), which Learn allows on
-# an ASE v3 once the ASE allows new private endpoint connections. Access restrictions are not
+# External mode only: a private endpoint for app 1 (the sites sub-resource), which an ASE v3
+# supports once it allows new private endpoint connections. Access restrictions are not
 # evaluated for traffic through a private endpoint, so app 2's call reaches app 1 here although
-# app 1's public address admits only Sentinel. No zone group: Learn documents the
-# privatelink.azurewebsites.net zone for the multitenant service's names, and nothing for an ASE
-# app's, so the record goes in a zone named after app 1's own host name instead (below).
+# app 1's public address admits only Sentinel. No zone group: privatelink.azurewebsites.net is
+# the zone for the multitenant service's names and there is none for an ASE app's, so the record
+# goes in a zone named after app 1's own host name instead (below).
 module "app_1_private_endpoint" {
   source  = "libre-devops/private-endpoint/azurerm"
   version = "~> 5.1"
@@ -826,12 +863,12 @@ module "package_private_endpoint" {
   }
 }
 
-# The VNet flow log, for workloads added to the network later, such as virtual machines. Learn
-# lists App Service and Logic Apps as unsupported and does not capture traffic at private endpoint
-# NICs, so with only the ASE and private endpoints in this VNet it records nothing.
+# The VNet flow log, for workloads added to the network later, such as virtual machines. Flow logs
+# do not cover App Service or Logic Apps, or traffic at private endpoint NICs, so with only the ASE
+# and private endpoints in this VNet it records nothing.
 #
-# No traffic analytics: Learn (Network Watcher FAQ) does not support it for a Log Analytics
-# workspace in a network security perimeter, which is where internal mode puts the workspace.
+# No traffic analytics: it is not supported for a Log Analytics workspace in a network security
+# perimeter, so a traffic_analytics block would have to name the workspace outside the perimeter.
 #
 # The watcher's id is written out, not read. Azure creates NetworkWatcher_<region> in
 # NetworkWatcherRG with the first virtual network in a region, and a data source that waits for
@@ -875,8 +912,8 @@ module "flow_logs" {
 }
 
 # The runner profile also admits callers that authenticate with a managed identity from this
-# subscription. Learn: a subscription rule "allows inbound access authenticated using any managed
-# identity from the subscription". Traffic between associated resources needs no rule when it uses
+# subscription.
+# Traffic between associated resources needs no rule when it uses
 # managed identities, which is why every associated resource has one. The private profile gets no
 # subscription rule: it would open the runtime accounts' and the DCE's public endpoints (see below).
 locals {
@@ -888,20 +925,22 @@ locals {
   } : {}
 }
 
-# The perimeter governs the public endpoints of the package and runtime accounts, the vault and, in
-# internal mode, the workspace and DCE; in Enforced mode it replaces each resource's own firewall
-# and trusted-service exceptions. Private endpoint traffic is outside it, so the apps are
-# unaffected.
+# The perimeter governs the public endpoints of the package and runtime accounts, the vault, the
+# workspace inside it and, where the main workspace is inside, the DCE; in Enforced mode it
+# replaces each resource's own firewall and trusted-service exceptions. Private endpoint traffic
+# is outside it, so the apps are unaffected.
 #
 # Two profiles: under Enforced, a resource whose public network access is Disabled still admits
 # what its profile's rules allow, so the runtime accounts, vault and DCE sit in their own profile
 # with no rules, not in the runner's.
 #
-# External mode keeps the workspace and the DCE out: Learn says network security perimeters are not
-# supported for a workspace enabled for Microsoft Sentinel, and a Learning mode association is still
-# an association. The DCE leaves with its workspace, since a perimeter blocks data leaving for
-# resources outside it, and stays private on its own: public network access off, ingestion only
-# through the private link scope.
+# External mode keeps the main workspace and the DCE out: network security perimeters are not
+# supported for a workspace enabled for Microsoft Sentinel, and a Learning mode association is
+# still an association. The DCE leaves with its workspace, since a perimeter blocks data leaving
+# for resources outside it, and stays private on its own: public network access off, ingestion only
+# through the private link scope. The workspace inside the perimeter is then the second one.
+# Without the private link scope they are out in both modes: the apps then call the DCE's public
+# endpoint, which a profile with no rules would refuse.
 module "nsp" {
   source  = "libre-devops/network-security-perimeter/azurerm"
   version = "~> 5.0"
@@ -913,8 +952,8 @@ module "nsp" {
   network_security_perimeters = {
     (local.nsp_name) = {
       profiles = {
-        # The package account (upload) and, in internal mode, the workspace (verification queries)
-        # admit the runner, and managed identities from this subscription.
+        # The package account (upload) and the workspace inside the perimeter (verification
+        # queries) admit the runner, and managed identities from this subscription.
         "runner" = {
           access_rules = merge(
             var.allow_runner_ip ? {
@@ -925,10 +964,10 @@ module "nsp" {
             } : {},
             local.subscription_access_rules,
           )
-          associations = merge(
-            { "package" = { resource_id = module.package_storage.ids[local.sa_name], access_mode = var.nsp_access_mode } },
-            local.external ? {} : { "workspace" = { resource_id = module.log_analytics.workspace_ids[local.law_name], access_mode = var.nsp_access_mode } },
-          )
+          associations = {
+            "package"   = { resource_id = module.package_storage.ids[local.sa_name], access_mode = var.nsp_access_mode }
+            "workspace" = { resource_id = module.log_analytics.workspace_ids[local.nsp_law_name], access_mode = var.nsp_access_mode }
+          }
         }
 
         # Private endpoints only.
@@ -939,7 +978,7 @@ module "nsp" {
               access_mode = var.nsp_access_mode
             } },
             { "vault" = { resource_id = module.keyvault.ids[local.vault_name], access_mode = var.nsp_access_mode } },
-            local.external ? {} : { "dce" = { resource_id = module.data_collection.data_collection_endpoint_ids[local.dce_name], access_mode = var.nsp_access_mode } },
+            local.monitor_outside ? {} : { "dce" = { resource_id = module.data_collection.data_collection_endpoint_ids[local.dce_name], access_mode = var.nsp_access_mode } },
           )
         }
       }
@@ -947,33 +986,56 @@ module "nsp" {
   }
 }
 
-# Diagnostics into the same workspace. The perimeter's access logs land in NSPAccessLogs, next to
-# the rows the apps wrote (Microsoft samples them every 30 minutes).
+# Diagnostics, split by what a network security perimeter lets through. A member's resource logs
+# need a destination in the same perimeter, and only a resource that supports perimeters, and is
+# in the same one, can log to a destination inside it. So:
+# - the workspace inside the perimeter takes the perimeter's access logs (NSPAccessLogs, which
+#   Microsoft samples every 30 minutes) and the resource logs of its members: every storage
+#   service of the runtime and package accounts, the vault, and the workspace itself;
+# - the workspace outside takes everything else: every metric (storage metrics are not delivered
+#   to a workspace inside) and every resource that is not a member.
+# Sent the other way, these stop arriving when the perimeter is enforced.
+#
 # Storage accounts expose Capacity and Transaction, not AllMetrics, and keep their resource logs on
-# each service (blob, queue, table, file), so those are listed by name. Left out:
-# Application Insights, which is workspace-based and already writes to this workspace; and the
-# private endpoints, their network interfaces and the private DNS zones, which only expose
-# metrics. Diagnostic data reaches the workspace over Microsoft's own channel, which the private
-# link scope's PrivateOnly ingestion does not govern.
+# each service (blob, queue, table, file), so those are listed by name. Left out: Application
+# Insights, which is workspace-based and already writes to the main workspace; and the private
+# endpoints, their network interfaces and the private DNS zones, which only expose metrics.
+# Diagnostic data reaches a workspace over Microsoft's own channel, which the private link scope's
+# PrivateOnly ingestion does not govern.
 locals {
+  nsp_law_id = module.log_analytics.workspace_ids[local.nsp_law_name]
+
   storage_diagnostic_services = {
     blob  = ["Capacity", "Transaction"]
     queue = ["Capacity", "Transaction"]
     table = ["Capacity", "Transaction"]
     file  = ["Capacity", "SLI", "Transaction"]
   }
+  storage_log_categories = [for c in ["StorageRead", "StorageWrite", "StorageDelete"] : { category = c }]
 
-  # Each app's runtime account uses all four services; the package account only holds blobs.
+  # Each app's runtime account uses all four services; the package account only holds blobs. The
+  # flow log account is not in the perimeter.
   storage_diagnostic_targets = merge(
     { for app in [local.logic_app_1, local.logic_app_2] : app => {
       id       = module.logic_app_standard.storage_account_ids[app]
       services = keys(local.storage_diagnostic_services)
+      member   = true
     } },
-    { (local.sa_name) = { id = module.package_storage.ids[local.sa_name], services = ["blob"] } },
-    { (local.fl_sa_name) = { id = module.flow_log_storage.ids[local.fl_sa_name], services = ["blob"] } },
+    { (local.sa_name) = { id = module.package_storage.ids[local.sa_name], services = ["blob"], member = true } },
+    { (local.fl_sa_name) = { id = module.flow_log_storage.ids[local.fl_sa_name], services = ["blob"], member = false } },
   )
 
+  # One entry per storage service, with whether its logs go to the workspace inside the perimeter.
+  storage_diagnostic_service_targets = merge([for k, t in local.storage_diagnostic_targets : {
+    for svc in t.services : "${k}-${svc}" => {
+      id          = "${t.id}/${svc}Services/default"
+      service     = svc
+      logs_inside = t.member
+    }
+  }]...)
+
   storage_diagnostic_settings = merge(
+    # The account: metrics only.
     { for k, t in local.storage_diagnostic_targets : "st-${k}" => {
       name               = "diag-${k}"
       target_resource_id = t.id
@@ -981,14 +1043,24 @@ locals {
       enable_all_metrics = false
       enabled_metrics    = [{ category = "Capacity" }, { category = "Transaction" }]
     } },
-    merge([for k, t in local.storage_diagnostic_targets : { for svc in t.services : "st-${k}-${svc}" => {
-      name               = "diag-${svc}"
-      target_resource_id = "${t.id}/${svc}Services/default"
+    # Each service, to the workspace outside: its metrics, and its logs unless they go inside.
+    { for k, s in local.storage_diagnostic_service_targets : "st-${k}" => {
+      name               = "diag-${s.service}"
+      target_resource_id = s.id
       enable_all_logs    = false
-      enabled_logs       = [for c in ["StorageRead", "StorageWrite", "StorageDelete"] : { category = c }]
+      enabled_logs       = s.logs_inside ? [] : local.storage_log_categories
       enable_all_metrics = false
-      enabled_metrics    = [for m in local.storage_diagnostic_services[svc] : { category = m }]
-    } }]...),
+      enabled_metrics    = [for m in local.storage_diagnostic_services[s.service] : { category = m }]
+    } },
+    # A member's resource logs, to the workspace inside.
+    { for k, s in local.storage_diagnostic_service_targets : "st-${k}-logs" => {
+      name                       = "diag-${s.service}-logs"
+      target_resource_id         = s.id
+      log_analytics_workspace_id = local.nsp_law_id
+      enable_all_logs            = false
+      enabled_logs               = local.storage_log_categories
+      enable_all_metrics         = false
+    } if s.logs_inside },
   )
 }
 
@@ -996,15 +1068,40 @@ module "diagnostics" {
   source  = "libre-devops/diagnostic-settings/azurerm"
   version = "~> 5.1"
 
-  log_analytics_workspace_id = module.log_analytics.workspace_ids[local.law_name]
+  # The default destination is the workspace outside the perimeter.
+  log_analytics_workspace_id = module.log_analytics.workspace_ids[local.diag_law_name]
 
   diagnostic_settings = merge(local.storage_diagnostic_settings, {
+    # Into the workspace inside the perimeter: the perimeter's access logs and its members' logs.
     "nsp" = {
-      target_resource_id = module.nsp.ids[local.nsp_name]
-      enable_all_metrics = false
+      target_resource_id         = module.nsp.ids[local.nsp_name]
+      log_analytics_workspace_id = local.nsp_law_id
+      enable_all_metrics         = false
     }
     "vault" = {
+      target_resource_id         = module.keyvault.ids[local.vault_name]
+      log_analytics_workspace_id = local.nsp_law_id
+      enable_all_metrics         = false
+    }
+    (local.monitor_outside ? "second-workspace" : "workspace") = {
+      target_resource_id         = local.nsp_law_id
+      log_analytics_workspace_id = local.nsp_law_id
+      enable_all_metrics         = false
+    }
+
+    # Into the workspace outside: the members' metrics, and everything that is not a member.
+    "vault-metrics" = {
+      name               = "diag-${local.vault_name}-metrics"
       target_resource_id = module.keyvault.ids[local.vault_name]
+      enable_all_logs    = false
+    }
+    "workspace-metrics" = {
+      name               = "diag-${local.nsp_law_name}-metrics"
+      target_resource_id = local.nsp_law_id
+      enable_all_logs    = false
+    }
+    (local.monitor_outside ? "workspace" : "second-workspace") = {
+      target_resource_id = module.log_analytics.workspace_ids[local.diag_law_name]
     }
     "ase" = {
       target_resource_id = module.app_service_environment.ids[local.ase_name]
@@ -1018,9 +1115,6 @@ module "diagnostics" {
     }
     "app-2" = {
       target_resource_id = module.logic_app_standard.logic_app_ids[local.logic_app_2]
-    }
-    "workspace" = {
-      target_resource_id = module.log_analytics.workspace_ids[local.law_name]
     }
     "dcr" = {
       target_resource_id = module.data_collection.data_collection_rule_ids[local.dcr_name]
@@ -1164,7 +1258,7 @@ module "sentinel" {
 }
 
 # Health monitoring, so SentinelHealth records each automation rule run and each playbook it
-# triggers. Learn documents it as diagnostic settings; the target is the workspace's SentinelHealth
+# triggers. It is a diagnostic setting; the target is the workspace's SentinelHealth
 # settings resource, read here from the onboarding id so it waits for Sentinel. Diagnostic data
 # reaches the workspace over Microsoft's own channel, which the private link scope's PrivateOnly
 # ingestion does not govern.
@@ -1185,7 +1279,7 @@ module "sentinel_health" {
 }
 
 # Microsoft Sentinel's own service principal, Azure Security Insights, looked up by the
-# application id Learn lists in its first-party service principal table. Automation rules run
+# application id in Microsoft's first-party service principal table. Automation rules run
 # playbooks as this principal.
 data "azuread_service_principal" "sentinel" {
   count     = local.external ? 1 : 0
@@ -1193,7 +1287,7 @@ data "azuread_service_principal" "sentinel" {
 }
 
 # The playbook's connection to Microsoft Sentinel: a V2 (Logic App Standard) azuresentinel
-# connection that signs in with a managed identity (parameterValueType Alternative, Learn's shape
+# connection that signs in with a managed identity (parameterValueType Alternative, the shape
 # for a single-authentication connector on Standard), and an access policy that lets app 1's
 # system identity use it. Managed connectors run in Microsoft's multitenant connector service, so
 # app 1 reaches it outbound on the public network; only the inbound side is restricted here.
@@ -1219,10 +1313,10 @@ module "sentinel_connection" {
 }
 
 # What external mode grants:
-#   - app 1's identity: Microsoft Sentinel Responder on the workspace, the role Learn names for a
+#   - app 1's identity: Microsoft Sentinel Responder on the workspace, the role for a
 #     playbook that updates incidents (a comment is a write); Reader cannot comment;
 #   - Sentinel's service principal: Microsoft Sentinel Automation Contributor on the resource group
-#     that holds the playbook, which Learn requires before an automation rule can run it. The role
+#     that holds the playbook, which an automation rule needs before it can run it. The role
 #     already carries the trigger read and listCallbackUrl actions on
 #     Microsoft.Web/sites/hostruntime, so Sentinel gets no other role on the apps.
 module "sentinel_roles" {
