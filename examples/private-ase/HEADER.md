@@ -448,7 +448,7 @@ done
 # 2. Rows arrived through the private DCE: a private-proof row from each app, and called-by-peer
 #    rows from app 1 whose Message is "called by <app 2>" (the app-to-app call).
 az monitor log-analytics query --workspace "$ws" --output table \
-  --analytics-query "LogicAppPrivateProof_CL | summarize rows = count(), last = max(TimeGenerated) by App, Workflow, Message"
+  --analytics-query "LogicAppPrivateProof_CL | summarize rows = count(), latest = max(TimeGenerated) by App, Workflow, Message"
 
 # 3. The DCE has no public endpoint: prints Disabled.
 az rest --method get \

@@ -686,8 +686,13 @@ module "logic_app_standard" {
       app_insights_id                      = module.application_insights.ids[local.appi_name]
       grant_app_insights_metrics_publisher = true
 
+      # An App Service Environment sets both of these on its apps. Declaring them keeps later plans
+      # free of an in-place update of each app.
+      vnet_content_share_enabled = true
+
       app_settings = {
-        LOGS_INGESTION_URI = local.logs_ingestion_uri
+        LOGS_INGESTION_URI     = local.logs_ingestion_uri
+        WEBSITE_VNET_ROUTE_ALL = "1"
       }
 
       public_network_access = local.external ? "Enabled" : null
@@ -1167,6 +1172,21 @@ resource "time_sleep" "package_writer" {
   ]
 }
 
+# A diagnostic setting on an app makes App Service update the site, and that restarts the app's
+# deployment service: a ZipDeploy that lands in that window fails. The workflows modules read each
+# app's id through this resource, so the content is deployed only after the diagnostic settings are
+# written and the sites have settled.
+resource "time_sleep" "apps_settled" {
+  create_duration = "60s"
+
+  triggers = {
+    logic_app_1_id = module.logic_app_standard.logic_app_ids[local.logic_app_1]
+    logic_app_2_id = module.logic_app_standard.logic_app_ids[local.logic_app_2]
+  }
+
+  depends_on = [module.diagnostics]
+}
+
 # EXTERNAL MODE ONLY, from here to the playbook wiring at the end: Microsoft Sentinel on the
 # workspace, its health records, the connection the playbook uses, and the role grants.
 #
@@ -1270,7 +1290,7 @@ module "sentinel_roles" {
 module "logic_app_1_workflows" {
   source = "../../"
 
-  logic_app_id = module.logic_app_standard.logic_app_ids[local.logic_app_1]
+  logic_app_id = time_sleep.apps_settled.triggers.logic_app_1_id
 
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
@@ -1317,7 +1337,7 @@ module "logic_app_1_workflows" {
 module "logic_app_2_workflows" {
   source = "../../"
 
-  logic_app_id = module.logic_app_standard.logic_app_ids[local.logic_app_2]
+  logic_app_id = time_sleep.apps_settled.triggers.logic_app_2_id
 
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
