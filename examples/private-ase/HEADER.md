@@ -91,12 +91,12 @@ Sources: [Azure Retail Prices API](https://prices.azure.com/api/retail/prices),
 |---|---|
 | VNet with an ASE subnet (delegated, /24) and a private endpoint subnet, both private subnets (no default outbound access) | `libre-devops/network/azurerm` |
 | One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
-| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | [app-service-environment (azapi) at fc36bf2](https://github.com/libre-devops/terraform-azapi-app-service-environment/tree/fc36bf2c61c4c447114ff9b55c852859259428b5), `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
+| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azapi`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
 | One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint and one vault endpoint, plus a `sites` endpoint for app 1 in external mode | `libre-devops/private-endpoint/azurerm` |
 | Package account with a `deployments` container, and a separate flow log account | `libre-devops/storage-account/azurerm` |
 | RBAC vault with private DNS at `privatelink.vaultcore.azure.net` | `libre-devops/keyvault/azurerm` |
-| VNet flow log to its own storage account | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
+| VNet flow log to its own storage account | `libre-devops/network-watcher-flow-logs/azurerm` |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
 | DCE (public access off, no managed identity) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |

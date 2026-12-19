@@ -399,11 +399,12 @@ module "private_dns_zone" {
 # DNS by the platform, and private endpoints are allowed for apps, which Learn requires before an
 # app on an ASE v3 can have one.
 #
-# Pinned to a commit: its outputs wait for the ASE's networking configuration write, so the plan is
+# 5.0.1 or later: its outputs wait for the ASE's networking configuration write, so the plan is
 # created only after that write has finished. A plan whose create overlaps a write on its ASE can
 # stay in "Creating" with no worker.
 module "app_service_environment" {
-  source = "git::https://github.com/libre-devops/terraform-azapi-app-service-environment.git?ref=fc36bf2c61c4c447114ff9b55c852859259428b5"
+  source  = "libre-devops/app-service-environment/azapi"
+  version = "~> 5.0, >= 5.0.1"
 
   resource_group_id = module.rg.ids[local.rg_name]
   tags              = module.tags.tags
@@ -477,7 +478,7 @@ module "application_insights" {
 # the DCR, hence the depends_on.
 module "data_collection" {
   source  = "libre-devops/data-collection/azurerm"
-  version = "~> 5.1"
+  version = "~> 5.2"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -487,9 +488,6 @@ module "data_collection" {
     (local.dce_name) = {
       description                   = "Logs ingestion for the private ASE proof, reached only through the private link scope."
       public_network_access_enabled = false
-
-      # No managed identity: ARM takes none on a data collection endpoint.
-      identity = { type = "None" }
     }
   }
 
@@ -633,7 +631,7 @@ module "vault_private_endpoint" {
 # main site's rules, so Sentinel's address range is not let into Kudu.
 module "logic_app_standard" {
   source  = "libre-devops/logic-app-standard/azurerm"
-  version = "~> 5.2"
+  version = "~> 5.2, >= 5.2.1"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -658,13 +656,8 @@ module "logic_app_standard" {
       app_insights_id                      = module.application_insights.ids[local.appi_name]
       grant_app_insights_metrics_publisher = true
 
-      # An App Service Environment sets both of these on its apps. Declaring them keeps later plans
-      # free of an in-place update of each app.
-      vnet_content_share_enabled = true
-
       app_settings = {
-        LOGS_INGESTION_URI     = local.logs_ingestion_uri
-        WEBSITE_VNET_ROUTE_ALL = "1"
+        LOGS_INGESTION_URI = local.logs_ingestion_uri
       }
 
       public_network_access = local.external ? "Enabled" : null
@@ -860,7 +853,8 @@ module "flow_log_storage" {
 }
 
 module "flow_logs" {
-  source = "git::https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs.git?ref=2ccbf83dbf431f3efb2e38f0e16465afeb14be16"
+  source  = "libre-devops/network-watcher-flow-logs/azurerm"
+  version = "~> 5.0"
 
   network_watcher_id = local.network_watcher_id
   location           = local.location

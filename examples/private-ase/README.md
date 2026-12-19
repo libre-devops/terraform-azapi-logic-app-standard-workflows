@@ -91,12 +91,12 @@ Sources: [Azure Retail Prices API](https://prices.azure.com/api/retail/prices),
 |---|---|
 | VNet with an ASE subnet (delegated, /24) and a private endpoint subnet, both private subnets (no default outbound access) | `libre-devops/network/azurerm` |
 | One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
-| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | [app-service-environment (azapi) at fc36bf2](https://github.com/libre-devops/terraform-azapi-app-service-environment/tree/fc36bf2c61c4c447114ff9b55c852859259428b5), `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
+| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azapi`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
 | One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint and one vault endpoint, plus a `sites` endpoint for app 1 in external mode | `libre-devops/private-endpoint/azurerm` |
 | Package account with a `deployments` container, and a separate flow log account | `libre-devops/storage-account/azurerm` |
 | RBAC vault with private DNS at `privatelink.vaultcore.azure.net` | `libre-devops/keyvault/azurerm` |
-| VNet flow log to its own storage account | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
+| VNet flow log to its own storage account | `libre-devops/network-watcher-flow-logs/azurerm` |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
 | DCE (public access off, no managed identity) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
@@ -928,11 +928,12 @@ module "private_dns_zone" {
 # DNS by the platform, and private endpoints are allowed for apps, which Learn requires before an
 # app on an ASE v3 can have one.
 #
-# Pinned to a commit: its outputs wait for the ASE's networking configuration write, so the plan is
+# 5.0.1 or later: its outputs wait for the ASE's networking configuration write, so the plan is
 # created only after that write has finished. A plan whose create overlaps a write on its ASE can
 # stay in "Creating" with no worker.
 module "app_service_environment" {
-  source = "git::https://github.com/libre-devops/terraform-azapi-app-service-environment.git?ref=fc36bf2c61c4c447114ff9b55c852859259428b5"
+  source  = "libre-devops/app-service-environment/azapi"
+  version = "~> 5.0, >= 5.0.1"
 
   resource_group_id = module.rg.ids[local.rg_name]
   tags              = module.tags.tags
@@ -1006,7 +1007,7 @@ module "application_insights" {
 # the DCR, hence the depends_on.
 module "data_collection" {
   source  = "libre-devops/data-collection/azurerm"
-  version = "~> 5.1"
+  version = "~> 5.2"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -1016,9 +1017,6 @@ module "data_collection" {
     (local.dce_name) = {
       description                   = "Logs ingestion for the private ASE proof, reached only through the private link scope."
       public_network_access_enabled = false
-
-      # No managed identity: ARM takes none on a data collection endpoint.
-      identity = { type = "None" }
     }
   }
 
@@ -1162,7 +1160,7 @@ module "vault_private_endpoint" {
 # main site's rules, so Sentinel's address range is not let into Kudu.
 module "logic_app_standard" {
   source  = "libre-devops/logic-app-standard/azurerm"
-  version = "~> 5.2"
+  version = "~> 5.2, >= 5.2.1"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -1187,13 +1185,8 @@ module "logic_app_standard" {
       app_insights_id                      = module.application_insights.ids[local.appi_name]
       grant_app_insights_metrics_publisher = true
 
-      # An App Service Environment sets both of these on its apps. Declaring them keeps later plans
-      # free of an in-place update of each app.
-      vnet_content_share_enabled = true
-
       app_settings = {
-        LOGS_INGESTION_URI     = local.logs_ingestion_uri
-        WEBSITE_VNET_ROUTE_ALL = "1"
+        LOGS_INGESTION_URI = local.logs_ingestion_uri
       }
 
       public_network_access = local.external ? "Enabled" : null
@@ -1389,7 +1382,8 @@ module "flow_log_storage" {
 }
 
 module "flow_logs" {
-  source = "git::https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs.git?ref=2ccbf83dbf431f3efb2e38f0e16465afeb14be16"
+  source  = "libre-devops/network-watcher-flow-logs/azurerm"
+  version = "~> 5.0"
 
   network_watcher_id = local.network_watcher_id
   location           = local.location
@@ -1924,19 +1918,19 @@ module "automation_rule" {
 | ---- | ------ | ------- |
 | <a name="module_app_1_private_endpoint"></a> [app\_1\_private\_endpoint](#module\_app\_1\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_app_roles"></a> [app\_roles](#module\_app\_roles) | libre-devops/role-assignment/azurerm | ~> 5.0 |
-| <a name="module_app_service_environment"></a> [app\_service\_environment](#module\_app\_service\_environment) | git::https://github.com/libre-devops/terraform-azapi-app-service-environment.git | fc36bf2c61c4c447114ff9b55c852859259428b5 |
+| <a name="module_app_service_environment"></a> [app\_service\_environment](#module\_app\_service\_environment) | libre-devops/app-service-environment/azapi | ~> 5.0, >= 5.0.1 |
 | <a name="module_application_insights"></a> [application\_insights](#module\_application\_insights) | libre-devops/application-insights/azurerm | ~> 5.1 |
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
 | <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
-| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azurerm | ~> 5.1 |
+| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azurerm | ~> 5.2 |
 | <a name="module_diagnostics"></a> [diagnostics](#module\_diagnostics) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
 | <a name="module_flow_log_storage"></a> [flow\_log\_storage](#module\_flow\_log\_storage) | libre-devops/storage-account/azurerm | ~> 5.2 |
-| <a name="module_flow_logs"></a> [flow\_logs](#module\_flow\_logs) | git::https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs.git | 2ccbf83dbf431f3efb2e38f0e16465afeb14be16 |
+| <a name="module_flow_logs"></a> [flow\_logs](#module\_flow\_logs) | libre-devops/network-watcher-flow-logs/azurerm | ~> 5.0 |
 | <a name="module_keyvault"></a> [keyvault](#module\_keyvault) | libre-devops/keyvault/azurerm | ~> 5.1 |
 | <a name="module_log_analytics"></a> [log\_analytics](#module\_log\_analytics) | libre-devops/log-analytics-workspace/azurerm | ~> 5.3 |
 | <a name="module_logic_app_1_workflows"></a> [logic\_app\_1\_workflows](#module\_logic\_app\_1\_workflows) | ../../ | n/a |
 | <a name="module_logic_app_2_workflows"></a> [logic\_app\_2\_workflows](#module\_logic\_app\_2\_workflows) | ../../ | n/a |
-| <a name="module_logic_app_standard"></a> [logic\_app\_standard](#module\_logic\_app\_standard) | libre-devops/logic-app-standard/azurerm | ~> 5.2 |
+| <a name="module_logic_app_standard"></a> [logic\_app\_standard](#module\_logic\_app\_standard) | libre-devops/logic-app-standard/azurerm | ~> 5.2, >= 5.2.1 |
 | <a name="module_monitor_private_endpoint"></a> [monitor\_private\_endpoint](#module\_monitor\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_monitor_private_link_scope"></a> [monitor\_private\_link\_scope](#module\_monitor\_private\_link\_scope) | libre-devops/monitor-private-link-scope/azurerm | ~> 5.0 |
 | <a name="module_network"></a> [network](#module\_network) | libre-devops/network/azurerm | ~> 5.0 |
