@@ -272,7 +272,8 @@ module "nsg_ase" {
       destination_address_prefix = "AzureActiveDirectory"
     }
 
-    # App 2's call-peer workflow asks management.azure.com for app 1's callback URL.
+    # App 2's call-peer workflow asks management.azure.com for app 1's callback URL, and in external
+    # mode the playbook reads the incident from the Microsoft Sentinel API there.
     "AllowArmOutbound" = {
       priority                   = 230
       direction                  = "Outbound"
@@ -1380,8 +1381,9 @@ module "logic_app_1_workflows" {
     }, local.external ? {
     (local.playbook_workflow) = {
       definition = templatefile("${path.module}/templates/sentinel-incident.json.tftpl", {
-        app_name        = local.logic_app_1
-        connection_name = local.sentinel_connection
+        app_name             = local.logic_app_1
+        connection_name      = local.sentinel_connection
+        sentinel_api_version = var.sentinel_api_version
       })
     }
   } : {})

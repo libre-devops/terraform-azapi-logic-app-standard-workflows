@@ -38,6 +38,26 @@
                 },
                 "runAfter": {}
             },
+            "Read_incident_from_Sentinel": {
+                "description": "Reads the incident back from the Microsoft Sentinel API through Azure Resource Manager, signed in as this app's system identity. This call does not use the managed connector: it leaves the ASE subnet for the AzureResourceManager service tag, and Microsoft Sentinel Responder on the workspace allows the read.",
+                "type": "Http",
+                "inputs": {
+                    "method": "GET",
+                    "uri": "https://management.azure.com@{triggerBody()?['object']?['id']}",
+                    "queries": {
+                        "api-version": "${sentinel_api_version}"
+                    },
+                    "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "audience": "https://management.azure.com/"
+                    }
+                },
+                "runAfter": {
+                    "Add_comment_to_incident": [
+                        "Succeeded"
+                    ]
+                }
+            },
             "Send_incident_row_to_DCE": {
                 "description": "Records the run through the private DCE, as the other workflows do: a row whose Message names the incident number is the evidence that the playbook ran on the ASE and still reached Azure Monitor privately.",
                 "type": "Http",
@@ -52,7 +72,7 @@
                             "TimeGenerated": "@{utcNow()}",
                             "App": "${app_name}",
                             "Workflow": "@{workflow().name}",
-                            "Message": "sentinel incident @{triggerBody()?['object']?['properties']?['incidentNumber']}"
+                            "Message": "sentinel incident @{body('Read_incident_from_Sentinel')?['properties']?['incidentNumber']}"
                         }
                     ],
                     "authentication": {
@@ -61,7 +81,7 @@
                     }
                 },
                 "runAfter": {
-                    "Add_comment_to_incident": [
+                    "Read_incident_from_Sentinel": [
                         "Succeeded"
                     ]
                 }

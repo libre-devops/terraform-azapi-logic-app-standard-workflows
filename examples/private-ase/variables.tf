@@ -90,6 +90,12 @@ variable "scm_ip_restriction_default_action" {
   }
 }
 
+variable "sentinel_api_version" {
+  description = "External mode only: Microsoft.SecurityInsights api-version the playbook uses to read the incident back from Azure Resource Manager."
+  type        = string
+  default     = "2025-09-01"
+}
+
 variable "short" {
   description = "Short organisation prefix used in resource names."
   type        = string

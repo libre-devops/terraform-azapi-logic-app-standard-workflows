@@ -223,10 +223,28 @@ outside and the second (`law-nsp-...`) is inside. The outputs `perimeter_workspa
 profile allows. A new or changed diagnostic setting can take up to 90 minutes to deliver its first
 rows.
 
+In external mode Microsoft Sentinel is enabled on the main workspace, outside the perimeter, and
+its analytics rules cannot use the workspace inside. A rule whose query names that workspace with
+`workspace()` is refused when it is saved, with "Make sure you have the necessary permissions on all
+the workspaces in your query", for as long as the workspace is associated with the perimeter in
+`Enforced` mode. `Learning` mode does not reliably lift the refusal. A person with a role on both
+workspaces can still run the same query by hand from an address the runner profile allows.
+
+To alert on one member's resource logs, send them to the Sentinel workspace as well. For the vault's
+audit log: set the vault's association to `Learning` (its `access_mode` in the `nsp` module call),
+and add a second diagnostic setting on the vault that sends `AuditEvent` to the main workspace. Its
+rows then arrive in both workspaces. An `Enforced` member delivers its logs only inside the
+perimeter, so setting the association back stops the copy. In `Learning` mode the perimeter records
+what it would have denied for that member instead of denying it, so the member's own firewall is
+what protects it; the vault here has public network access off and is reached through its private
+endpoint either way.
+
 Sources:
 [Perimeter logging limitations](https://learn.microsoft.com/azure/private-link/network-security-perimeter-concepts#logging-limitations),
 [Perimeter diagnostic logs](https://learn.microsoft.com/azure/private-link/network-security-perimeter-diagnostic-logs),
 [Azure Monitor with a network security perimeter](https://learn.microsoft.com/azure/azure-monitor/fundamentals/network-security-perimeter),
+[Perimeter access modes](https://learn.microsoft.com/azure/private-link/network-security-perimeter-concepts#access-modes-in-network-security-perimeter),
+[Sentinel across workspaces](https://learn.microsoft.com/azure/sentinel/extend-sentinel-across-workspaces-tenants),
 [Diagnostic settings, expected latency](https://learn.microsoft.com/azure/azure-monitor/platform/diagnostic-settings).
 
 ### Flow log coverage
@@ -326,7 +344,9 @@ What external mode changes:
 - **Sentinel:** onboarded on the workspace, with health monitoring, so `SentinelHealth` records every
   automation rule run. A V2 `azuresentinel` connection signs in with a managed identity, with an
   access policy for app 1's system identity. The Stateful `sentinel-incident` workflow on app 1
-  comments on each new incident and writes a row to the DCE.
+  comments on each new incident through that connection, reads the incident back from the Sentinel
+  API through Azure Resource Manager with app 1's own identity and no connector, and writes a row
+  with the incident number to the DCE.
 - **Roles:** app 1's identity gets Microsoft Sentinel Responder on the workspace, the role for a
   playbook that updates incidents. Sentinel's service principal, looked up by the application id of
   Azure Security Insights, gets Microsoft Sentinel Automation Contributor on the resource group,
@@ -345,6 +365,18 @@ What external mode changes:
 `scm_ip_restriction_default_action` is `Deny` by default, which closes each scm site to public
 traffic. The ARM ZipDeploy this module sends works with `Deny`; set it to `Allow` if a deploy of
 your own fails with it.
+
+What Sentinel can reach, what reaches Sentinel, and what allows each path:
+
+| Path | Allowed by |
+|------|------------|
+| Sentinel runs the playbook, from the automation rule or from **Run playbook** on an incident | NSG inbound 443 from `AzureSentinel`, the `SentinelAccess` access restriction, Automation Contributor on the resource group |
+| The playbook comments on the incident through the connector | NSG outbound 443 to `AzureConnectors.UKSouth`, the connection's access policy, Responder on the workspace |
+| The playbook reads the incident from the Sentinel API | NSG outbound 443 to `AzureResourceManager`, app 1's identity, Responder on the workspace |
+| Analytics rules over the apps' logs and the rows the workflows write | Those land in the main workspace, where Sentinel is enabled |
+| Analytics rules over the perimeter's access logs and its members' resource logs | Not available: see [Logs and the perimeter](#logs-and-the-perimeter) |
+
+No path needs a firewall or a route table.
 
 The network boundary of external mode, in two pages: ingress, what reaches the deployment from
 outside and what each boundary refuses, and egress, what leaves the apps and by which NSG rule. Each
@@ -458,6 +490,15 @@ terraform apply -var monitor_private_link=false \
   -replace='module.data_collection.azurerm_monitor_data_collection_rule.this["dcr-ldo-uks-<workspace>-002"]' \
   -replace='module.data_collection.azurerm_monitor_data_collection_endpoint.this["dce-ldo-uks-<workspace>-002"]'
 ```
+
+One apply is enough, and the plan after it is empty. What to expect on a deployed stack:
+
+- **403 from the new DCR.** The role assignments on the replaced DCR are new, so an app's calls
+  can return 403 for up to 30 minutes. The runs succeed again without a change.
+- **In internal mode the logs move.** The main workspace leaves the perimeter, a new `law-nsp-...`
+  workspace is created inside it, and `law-diag-...` is destroyed with its data, so export what
+  you need from it first. Resource logs go on arriving in the previous workspace until the changed
+  diagnostic settings take effect, which can take up to 90 minutes.
 
 Sources:
 [Design a private link setup](https://learn.microsoft.com/azure/azure-monitor/fundamentals/private-link-design),
@@ -630,20 +671,29 @@ az rest --method get \
   --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/incidents/${incident}/comments?api-version=2025-09-01" \
   --query "value[].{created:properties.createdTimeUtc, message:properties.message}" --output table
 
-# 11. The playbook's row through the DCE: Message "sentinel incident <number>".
+# 11. The playbook's row through the DCE: Message "sentinel incident <number>". The number comes
+#     from the playbook's own read of the incident through Azure Resource Manager.
 az monitor log-analytics query --workspace "$ws" --output table \
   --analytics-query "LogicAppPrivateProof_CL | where Workflow == 'sentinel-incident' | project TimeGenerated, App, Message"
 
 # 12. Sentinel's own record of the automation rule run and the playbook it triggered.
 az monitor log-analytics query --workspace "$ws" --output table \
   --analytics-query "SentinelHealth | where SentinelResourceType == 'Automation rule' | project TimeGenerated, OperationName, SentinelResourceName, Status, Description, ExtendedProperties"
+
+# 13. The playbook's latest run and its three actions, read through Azure Resource Manager because
+#     the app is closed to the runner: Add_comment_to_incident, Read_incident_from_Sentinel and
+#     Send_incident_row_to_DCE should all be Succeeded.
+runs="https://management.azure.com${app1}/hostruntime/runtime/webhooks/workflow/api/management/workflows/sentinel-incident/runs"
+run=$(az rest --method get --url "${runs}?api-version=2024-04-01&\$top=1" --query "value[0].name" --output tsv)
+az rest --method get --url "${runs}/${run}/actions?api-version=2024-04-01" \
+  --query "value[].{action:name, status:properties.status, code:properties.code}" --output table
 ```
 
 Reading the results:
 
 - **A comment and a row:** the playbook ran. Sentinel reached it through the `AzureSentinel`
-  restriction, the playbook updated the incident with app 1's identity, and its row reached the
-  workspace through the DCE.
+  restriction, the playbook updated the incident through the connection, read it back from the
+  Sentinel API with app 1's identity, and its row reached the workspace through the DCE.
 - **`Access control configuration restricts Microsoft Sentinel`** in `SentinelHealth`: the access
   restriction blocked Sentinel.
 - **`Microsoft Sentinel is missing permissions to run it`:** the Automation Contributor grant has not
@@ -660,13 +710,31 @@ az rest --method post \
   --body "{\"logicAppsResourceId\": \"${playbook}\", \"tenantId\": \"$(az account show --query tenantId --output tsv)\"}"
 ```
 
-The test incident stays in the workspace until the stack is destroyed.
+To see an incident raised by an analytics rule instead of by hand, save a scheduled rule over the
+rows the workflows write. It raises an alert and an incident about five minutes later, and the
+automation rule runs the playbook on it. Delete the rule once the incident has its comment, or it
+raises another incident every five minutes. Saving the rule needs Microsoft Sentinel Contributor on
+the workspace.
+
+```bash
+az rest --method put \
+  --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/alertRules/private-ase-test?api-version=2025-09-01" \
+  --body '{"kind": "Scheduled", "properties": {"displayName": "private-ase example test rule", "description": "Test rule for the private-ase example.", "enabled": true, "severity": "Informational", "query": "LogicAppPrivateProof_CL | where Workflow == \"private-proof\" | summarize Rows = count() by App", "queryFrequency": "PT5M", "queryPeriod": "PT1H", "triggerOperator": "GreaterThan", "triggerThreshold": 0, "suppressionEnabled": false, "suppressionDuration": "PT1H", "tactics": [], "techniques": [], "eventGroupingSettings": {"aggregationKind": "SingleAlert"}, "incidentConfiguration": {"createIncident": true, "groupingConfiguration": {"enabled": false, "reopenClosedIncident": false, "lookbackDuration": "PT5H", "matchingMethod": "AllEntities"}}}}' \
+  --query "{rule:name, enabled:properties.enabled}" --output table
+
+az rest --method delete \
+  --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/alertRules/private-ase-test?api-version=2025-09-01"
+```
+
+The test incidents stay in the workspace until the stack is destroyed.
 
 Sources:
 [Create incidents manually, and through the API](https://learn.microsoft.com/azure/sentinel/create-incident-manually),
 [Incidents, Create Or Update](https://learn.microsoft.com/rest/api/securityinsights/incidents/create-or-update),
 [Incident Comments, List](https://learn.microsoft.com/rest/api/securityinsights/incident-comments/list),
 [Incidents, Run Playbook](https://learn.microsoft.com/rest/api/securityinsights/incidents/run-playbook),
+[Alert Rules, Create Or Update](https://learn.microsoft.com/rest/api/securityinsights/alert-rules/create-or-update),
+[Scheduled analytics rules](https://learn.microsoft.com/azure/sentinel/scheduled-rules-overview),
 [Automation rule triggers](https://learn.microsoft.com/azure/sentinel/automate-incident-handling-with-automation-rules),
 [Monitor automation health](https://learn.microsoft.com/azure/sentinel/monitor-automation-health),
 [SentinelHealth columns](https://learn.microsoft.com/azure/sentinel/health-table-reference),
