@@ -305,6 +305,23 @@ What external mode changes:
 traffic. Learn does not say whether the ARM ZipDeploy this module sends passes through the scm
 site's access restrictions; if the deploy fails with `Deny`, set it to `Allow`.
 
+The network boundary of external mode, in two pages: ingress, what reaches the deployment from
+outside and what each boundary refuses, and egress, what leaves the apps and by which NSG rule. Each
+numbered arrow is explained in the legend under it. Dashed grey marks what this example does not
+build: Microsoft Defender XDR, its incidents and its APIs, and a route table that sends the ASE
+subnet's outbound traffic to an Azure Firewall, with the firewall rules the apps would need.
+
+Route tables on an ASE v3 subnet are supported: Learn says you can set them without restriction and
+send all outbound application traffic to an egress firewall such as Azure Firewall, which must then
+allow the apps' dependencies
+([network routing](https://learn.microsoft.com/azure/app-service/environment/networking#network-routing)).
+Learn's ASE pages do not say whether replies from the external inbound address follow a 0.0.0.0/0
+route, so test the Sentinel trigger before relying on one in external mode.
+
+![examples/private-ase, external mode: every network boundary, ingress](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Network-boundary--ingress.svg)
+
+![examples/private-ase, external mode: every network boundary, egress](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Network-boundary--egress.svg)
+
 Sources:
 [Standard inbound through private endpoints](https://learn.microsoft.com/azure/logic-apps/secure-single-tenant-workflow-virtual-network-private-endpoint#considerations-for-inbound-traffic-through-private-endpoints),
 [Supported logic app types](https://learn.microsoft.com/azure/sentinel/automation/logic-apps-playbooks#supported-logic-app-types),
@@ -321,7 +338,26 @@ Sources:
 [Playbook prerequisites](https://learn.microsoft.com/azure/sentinel/automation/automate-responses-with-playbooks#prerequisites),
 [Automation rules](https://learn.microsoft.com/azure/sentinel/automate-incident-handling-with-automation-rules),
 [Web Apps, Get Workflow](https://learn.microsoft.com/rest/api/appservice/web-apps/get-workflow),
-[Network security perimeter, Sentinel limitations](https://learn.microsoft.com/azure/private-link/network-security-perimeter-concepts#microsoft-sentinel-limitations).
+[Network security perimeter, Sentinel limitations](https://learn.microsoft.com/azure/private-link/network-security-perimeter-concepts#microsoft-sentinel-limitations),
+[Network security perimeter access modes](https://learn.microsoft.com/azure/private-link/network-security-perimeter-concepts#access-modes-in-network-security-perimeter),
+[ASE network routing](https://learn.microsoft.com/azure/app-service/environment/networking#network-routing),
+[ASE v3 feature differences](https://learn.microsoft.com/azure/app-service/environment/overview#feature-differences),
+[NSG security rules](https://learn.microsoft.com/azure/virtual-network/network-security-groups-overview#security-rules),
+[Default route](https://learn.microsoft.com/azure/virtual-network/virtual-networks-udr-overview#default-route),
+[Private endpoint network policies](https://learn.microsoft.com/azure/private-link/disable-private-endpoint-network-policy),
+[Private endpoint NSG considerations](https://learn.microsoft.com/azure/private-link/private-endpoint-overview#nsg-more-considerations),
+[Deploy Azure Firewall](https://learn.microsoft.com/azure/firewall/tutorial-firewall-deploy-portal),
+[Hub-spoke network topology](https://learn.microsoft.com/azure/architecture/networking/architecture/hub-spoke),
+[Azure Firewall service tags](https://learn.microsoft.com/azure/firewall/service-tags),
+[Azure Firewall features](https://learn.microsoft.com/azure/firewall/features),
+[Azure Firewall with a load balancer, asymmetric routing](https://learn.microsoft.com/azure/firewall/integrate-lb#asymmetric-routing),
+[Logic Apps firewall considerations](https://learn.microsoft.com/azure/logic-apps/logic-apps-limits-and-config#firewall-ip-configuration-considerations),
+[Domain names for firewall access](https://learn.microsoft.com/azure/logic-apps/create-single-tenant-workflows-azure-portal#find-domain-names-for-firewall-access),
+[Authenticate playbooks to Microsoft Sentinel](https://learn.microsoft.com/azure/sentinel/automation/authenticate-playbooks-to-sentinel),
+[Microsoft Defender ATP connector](https://learn.microsoft.com/connectors/wdatp/),
+[Access the Defender XDR APIs](https://learn.microsoft.com/defender-xdr/api-access),
+[Defender XDR, list incidents](https://learn.microsoft.com/defender-xdr/api-list-incidents),
+[Graph security API](https://learn.microsoft.com/graph/api/resources/security-api-overview).
 
 ## How to run
 
@@ -1229,8 +1265,10 @@ module "logic_app_standard" {
 
         ip_restriction_default_action = local.external ? "Deny" : null
         ip_restrictions = local.external ? [{
+          # App Service refuses a description longer than 64 characters, or one with a comma or
+          # a semicolon in it.
           name        = "SentinelAccess"
-          description = "Admits Microsoft Sentinel only: the playbook access restriction Microsoft documents."
+          description = "Admits only Microsoft Sentinel so it can run the playbook."
           action      = "Allow"
           priority    = 1
           service_tag = "AzureSentinel"
