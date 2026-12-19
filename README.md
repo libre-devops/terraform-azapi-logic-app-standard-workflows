@@ -124,7 +124,8 @@ account. A new role assignment can take several minutes to take effect.
 | HCP Terraform or an image without Azure CLI | `package_storage.sas_type = "service"` | Enable shared key access on the package account. In addition to upload rights, grant `Microsoft.Storage/storageAccounts/read` and `Microsoft.Storage/storageAccounts/listServiceSas/action`. ARM signs the SAS with the account key. |
 | A pipeline that already stages the zip | Set `package_uri` and omit `package_storage` | The caller supplies a reachable HTTPS URL and controls its lifetime. Terraform stores the supplied URI, including any credentials, in state. |
 
-The default uses [Azure CLI user delegation](https://learn.microsoft.com/azure/storage/blobs/storage-blob-user-delegation-sas-create-cli).
+The default uses [Azure CLI user delegation](https://learn.microsoft.com/azure/storage/blobs/storage-blob-user-delegation-sas-create-cli):
+`az storage blob generate-sas --account-name <account> --blob-url <blob> --as-user --auth-mode login`.
 A container-scoped grant alone cannot request a delegation key. The default lifetime is two
 hours from apply. Set `sas_expiry_hours` on `package_storage` to change it. User delegation
 keys have a maximum lifetime of seven days.
@@ -338,9 +339,9 @@ A connection that sets neither field writes exactly the 5.0 entry. See
 ## Guard rails
 
 Validation checks JSON, workflow names and triggers, Consumption connection references and the
-signing method. The service path checks shared key access. The CLI path checks its exit code and
-rejects empty output. Checks warn about unused connections, key authentication, Stateless
-workflows, long signature lifetimes and packages over 100 MB.
+signing method. The service path checks shared key access. The CLI path fails with the CLI's own
+error when `az` exits non-zero, and rejects empty output. Checks warn about unused connections,
+key authentication, Stateless workflows, long signature lifetimes and packages over 100 MB.
 
 ## Developing
 

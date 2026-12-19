@@ -130,8 +130,12 @@ locals {
 locals {
   sas_expiry = local.build_package ? timeadd(terraform.applying ? timestamp() : plantimestamp(), local.sas_expiry_hours_str) : null
 
+  # --account-name as well as --blob-url: the CLI builds its client from the account name and
+  # reads only the container and blob from the URL. With the URL alone it stops with "Please provide
+  # storage account name or connection string" (Azure CLI 2.90.0), before any call to Azure.
   delegation_arguments = local.user_delegation_sas ? [
     "storage", "blob", "generate-sas",
+    "--account-name", local.storage.resource_name,
     "--blob-url", azurerm_storage_blob.package[0].url,
     "--permissions", "r",
     "--https-only",
@@ -209,13 +213,16 @@ ephemeral "local_command" "package_sas" {
   command   = "az"
   arguments = local.delegation_arguments
 
-  # A non-zero exit is turned into the postcondition below, which says what to do about it.
-  allow_non_zero_exit_code = true
-
+  # A non-zero exit is left to fail in the provider, on purpose: its error shows the command and
+  # what the CLI wrote to stderr ("Please run 'az login'", AuthorizationPermissionMismatch, a name
+  # that does not resolve), which is the fastest way to the cause. Terraform will not print an
+  # ephemeral value in a condition's error message, so a postcondition could only say that the
+  # command failed, never why. The postcondition below covers the one case the provider passes:
+  # exit code 0 with nothing on stdout.
   lifecycle {
     postcondition {
       condition     = self.exit_code == 0 && try(trimspace(self.stdout) != "", false)
-      error_message = "The Azure CLI could not mint the package's user delegation SAS (az storage blob generate-sas --as-user --auth-mode login). The runner needs az on PATH, logged in as the identity Terraform uses (az login, or azure/login in GitHub Actions), a network path to the package account's blob endpoint, and Storage Blob Data Contributor on the package account at account scope; a role granted in the same apply can take a few minutes to reach the data plane. On a runner without the Azure CLI (HCP Terraform, images without az), set package_storage.sas_type = \"service\" and turn shared key access on for the package account."
+      error_message = "The Azure CLI returned no user delegation SAS for the package (az storage blob generate-sas --as-user --auth-mode login). The runner needs az on PATH, logged in as the identity Terraform uses (az login, or azure/login in GitHub Actions), a network path to the package account's blob endpoint, and Storage Blob Data Contributor on the package account at account scope; a role granted in the same apply can take a few minutes to reach the data plane. On a runner without the Azure CLI (HCP Terraform, images without az), set package_storage.sas_type = \"service\" and turn shared key access on for the package account."
     }
   }
 }

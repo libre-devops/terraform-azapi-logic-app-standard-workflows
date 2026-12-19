@@ -288,8 +288,8 @@ run "delegation_is_the_default" {
   assert {
     condition = (
       local.user_delegation_sas && !local.service_sas &&
-      slice(local.delegation_arguments, 0, 9) == tolist([
-        "storage", "blob", "generate-sas", "--blob-url", output.package_uri, "--permissions", "r", "--https-only", "--expiry"
+      slice(local.delegation_arguments, 0, 11) == tolist([
+        "storage", "blob", "generate-sas", "--account-name", "stldouksprd001", "--blob-url", output.package_uri, "--permissions", "r", "--https-only", "--expiry"
       ]) &&
       contains(local.delegation_arguments, "--as-user") &&
       contains(local.delegation_arguments, "login") &&
