@@ -202,8 +202,14 @@ variable "package_storage" {
     storage_account_id = string
     container_name     = string
     sas_expiry_hours   = optional(number, 2)
+    sas_type           = optional(string, "user_delegation")
   })
   default = null
+
+  validation {
+    condition     = var.package_storage == null || contains(["user_delegation", "service"], try(var.package_storage.sas_type, "user_delegation"))
+    error_message = "package_storage.sas_type must be \"user_delegation\" (the default: signed with the runner's Entra identity through the Azure CLI, shared key access can be off) or \"service\" (signed with the account key through listServiceSas, for runners without the Azure CLI; shared key access must be on)."
+  }
 
   validation {
     condition     = var.package_storage == null || try(var.package_storage.sas_expiry_hours, 2) >= 1

@@ -101,19 +101,36 @@ locals {
     var.extra_files,
   )
 
+
   build_package = var.package_uri == null
   output_path   = coalesce(var.package_output_path, "${path.root}/.terraform/${var.package_blob_prefix}-package.zip")
 
   storage = local.build_package ? provider::azurerm::parse_resource_id(var.package_storage.storage_account_id) : null
 
+  # Which signature the package SAS carries. user_delegation (the default) is signed with a user
+  # delegation key the Azure CLI fetches with the runner's Entra token, so the package account can
+  # have shared key access off. service is signed by the storage resource provider with the account
+  # key, for runners without the Azure CLI, and needs shared key access on.
+  sas_type             = local.build_package ? var.package_storage.sas_type : null
+  user_delegation_sas  = local.sas_type == "user_delegation"
+  service_sas          = local.sas_type == "service"
+  sas_expiry_hours_str = local.build_package ? "${var.package_storage.sas_expiry_hours}h" : null
+
   # The package blob's name carries the content hash (see the blob below).
   package_blob_name = local.build_package ? "${var.package_blob_prefix}-${substr(data.archive_file.package[0].output_sha256, 0, 16)}.zip" : null
+
+  # Where the package lives, WITHOUT any SAS: the blob just uploaded, or whatever the caller staged.
+  # This is the package's identity for the redeploy trigger and the package_uri output, so neither
+  # carries a credential.
+  package_location = local.build_package ? azurerm_storage_blob.package[0].url : var.package_uri
 }
 
+# The SAS window. Ephemeral, like everything that touches the SAS. During the plan it is counted from
+# plantimestamp(), which is known, so an unchanged package mints a token at plan time that the
+# deployment never sends (see sensitive_body_version below) and plans no change. During the apply
+# it is counted from the apply itself, so a saved plan applied hours later still gets a full window.
 locals {
-  # The URI the platform fetches. Either the blob just uploaded, with its read SAS, or whatever the
-  # caller staged themselves. listServiceSas returns the token without the leading "?".
-  package_uri = local.build_package ? "${azurerm_storage_blob.package[0].url}?${azapi_resource_action.package_sas[0].sensitive_output.serviceSasToken}" : var.package_uri
+  sas_expiry = local.build_package ? timeadd(terraform.applying ? timestamp() : plantimestamp(), local.sas_expiry_hours_str) : null
 }
 
 # The package, built in memory from rendered content. Nothing is read from disk, so a plan in CI
@@ -133,67 +150,9 @@ data "archive_file" "package" {
   }
 }
 
-# Pins the SAS window to the package VERSION rather than to wall clock. A timestamp() in the SAS
-# start would otherwise re-plan on every run for ever, which is the usual way this pattern rots.
-resource "time_static" "sas" {
-  count = local.build_package ? 1 : 0
-
-  triggers = {
-    package_sha256 = data.archive_file.package[0].output_sha256
-  }
-}
-
-# The package account's shared key setting, read through the control plane without its keys. A
-# service SAS is signed with the account key, and an account with shared key access turned off
-# rejects every request authorised that way, so the platform could never fetch the package.
-data "azapi_resource" "package_account" {
-  count = local.build_package ? 1 : 0
-
-  type                   = "Microsoft.Storage/storageAccounts@${var.storage_api_version}"
-  resource_id            = var.package_storage.storage_account_id
-  response_export_values = ["properties.allowSharedKeyAccess"]
-}
-
-# A read-only, https-only, short-lived SAS for the one package blob. It has one job: outlive the
-# apply so the platform can GET the package once. The storage resource provider signs it
-# (listServiceSas, an ARM control-plane action), so minting it reads no account key and no key or
-# connection string reaches the state file. Only the SAS itself is kept, marked sensitive, because
-# the packageUri has to carry it. (The blob upload is azurerm's: with storage_use_azuread on the
-# caller's provider it uses Entra ID, otherwise azurerm fetches a key for it, without storing it.)
-#
-# The body is pinned to the package version through time_static and the hashed blob name, so an
-# unchanged package plans no change here, and a new package changes the body, which runs the action
-# again and yields a new SAS.
-resource "azapi_resource_action" "package_sas" {
-  count = local.build_package ? 1 : 0
-
-  type        = "Microsoft.Storage/storageAccounts@${var.storage_api_version}"
-  resource_id = var.package_storage.storage_account_id
-  action      = "ListServiceSas"
-  method      = "POST"
-
-  body = {
-    canonicalizedResource = "/blob/${local.storage.resource_name}/${var.package_storage.container_name}/${local.package_blob_name}"
-    signedResource        = "b"
-    signedPermission      = "r"
-    signedProtocol        = "https"
-    signedStart           = time_static.sas[0].rfc3339
-    signedExpiry          = timeadd(time_static.sas[0].rfc3339, "${var.package_storage.sas_expiry_hours}h")
-  }
-
-  sensitive_response_export_values = ["serviceSasToken"]
-
-  lifecycle {
-    precondition {
-      condition     = try(data.azapi_resource.package_account[0].output.properties.allowSharedKeyAccess, null) != false
-      error_message = "The package storage account has shared key access turned off (allowSharedKeyAccess = false). The package SAS is a service SAS, signed with the account key, so the platform could never fetch the package. Use a separate deployment-package account with shared key access on (not the app's runtime storage), or stage the package yourself and set package_uri."
-    }
-  }
-}
-
 # The blob name carries the content hash, so a content change is a NEW blob and therefore a new
-# packageUri, which is what re-triggers the deployment below. Overwriting one blob in place would
-# leave packageUri unchanged and the deploy would not fire.
+# blob URL, which is what re-triggers the deployment below. Overwriting one blob in place would
+# leave the URL unchanged and the deploy would not fire.
 resource "azurerm_storage_blob" "package" {
   count = local.build_package ? 1 : 0
 
@@ -206,6 +165,99 @@ resource "azurerm_storage_blob" "package" {
   content_type         = "application/zip"
 }
 
+# sas_type = "user_delegation" (the default). A read-only, https-only, blob-scoped user delegation
+# SAS, signed with a user delegation key that the Azure CLI fetches from the account's blob service
+# with the runner's own Entra token. No account key is involved, so the package account can (and by
+# default in libre-devops/storage-account 5.2 does) have shared key access off.
+#
+# No ARM action mints a user delegation key or SAS (listAccountSas and listServiceSas are both
+# key-signed), azurerm and azapi offer nothing for it, and Terraform has no HMAC function, so the
+# CLI is the signer. The resource is ephemeral and its only consumer is a write-only argument, so
+# the token never reaches the plan or the state.
+#
+# It takes the blob URL, which is unknown until a new blob is uploaded: for a new package the
+# command therefore runs during the apply, after the upload (which is the proof that the runner's
+# data-plane role has propagated). For an unchanged package it runs during the plan too, and that
+# token is thrown away.
+#
+# Needs: az on PATH, logged in as the identity Terraform uses (az login, or azure/login in GitHub
+# Actions), a network path to the account's blob endpoint, and Storage Blob Data Contributor at
+# account scope (generateUserDelegationKey is an account-level action, and the SAS only grants what
+# the delegating identity itself can read). Not available on HCP Terraform or images without az.
+ephemeral "local_command" "package_sas" {
+  count = local.user_delegation_sas ? 1 : 0
+
+  # Lookup fails? This runner has no Azure CLI: set package_storage.sas_type = "service".
+  command = "az"
+  arguments = [
+    "storage", "blob", "generate-sas",
+    "--blob-url", azurerm_storage_blob.package[0].url,
+    "--permissions", "r",
+    "--https-only",
+    "--expiry", formatdate("YYYY-MM-DD'T'hh:mm'Z'", local.sas_expiry),
+    "--auth-mode", "login",
+    "--as-user",
+    "--only-show-errors",
+    "--output", "tsv",
+  ]
+
+  # A non-zero exit is turned into the postcondition below, which says what to do about it.
+  allow_non_zero_exit_code = true
+
+  lifecycle {
+    postcondition {
+      condition     = self.exit_code == 0 && trimspace(coalesce(self.stdout, "")) != ""
+      error_message = "The Azure CLI could not mint the package's user delegation SAS (az storage blob generate-sas --as-user --auth-mode login). The runner needs az on PATH, logged in as the identity Terraform uses (az login, or azure/login in GitHub Actions), a network path to the package account's blob endpoint, and Storage Blob Data Contributor on the package account at account scope; a role granted in the same apply can take a few minutes to reach the data plane. On a runner without the Azure CLI (HCP Terraform, images without az), set package_storage.sas_type = \"service\" and turn shared key access on for the package account."
+    }
+  }
+}
+
+# sas_type = "service". A read-only, https-only service SAS for the one package blob, signed by the
+# storage resource provider (listServiceSas, an ARM control-plane action) with the account key, so
+# no key is read by Terraform. For runners without the Azure CLI. The account must keep shared key
+# access on, which the deployment's precondition checks. Ephemeral, so the token never reaches the
+# state either.
+ephemeral "azapi_resource_action" "package_sas" {
+  count = local.service_sas ? 1 : 0
+
+  type        = "Microsoft.Storage/storageAccounts@${var.storage_api_version}"
+  resource_id = var.package_storage.storage_account_id
+  action      = "ListServiceSas"
+  method      = "POST"
+
+  body = {
+    canonicalizedResource = "/blob/${local.storage.resource_name}/${var.package_storage.container_name}/${local.package_blob_name}"
+    signedResource        = "b"
+    signedPermission      = "r"
+    signedProtocol        = "https"
+    signedExpiry          = formatdate("YYYY-MM-DD'T'hh:mm:ss'Z'", local.sas_expiry)
+  }
+
+  response_export_values = ["serviceSasToken"]
+}
+
+# The service SAS path only: the package account's shared key setting, read through the control
+# plane without its keys. A service SAS is signed with the account key, and an account with shared
+# key access off rejects every request authorised that way, so the platform could never fetch the
+# package.
+data "azapi_resource" "package_account" {
+  count = local.service_sas ? 1 : 0
+
+  type                   = "Microsoft.Storage/storageAccounts@${var.storage_api_version}"
+  resource_id            = var.package_storage.storage_account_id
+  response_export_values = ["properties.allowSharedKeyAccess"]
+}
+
+locals {
+  # The token, from whichever signer is in use. Both return it without the leading "?". Ephemeral,
+  # and marked sensitive so it is redacted wherever it might otherwise be shown.
+  package_sas = (
+    local.user_delegation_sas ? sensitive(trimspace(one(ephemeral.local_command.package_sas[*].stdout))) :
+    local.service_sas ? sensitive(one(ephemeral.azapi_resource_action.package_sas[*].output.serviceSasToken)) :
+    null
+  )
+}
+
 # The deployment. ZipDeploy is an ARM control-plane call: the platform fetches the package itself,
 # so nothing here needs the site's publishing credentials and basic auth can stay disabled.
 #
@@ -214,16 +266,35 @@ resource "azurerm_storage_blob" "package" {
 # registered"). azapi_resource reads every resource back after creating it, so up to 5.0.x the
 # deploy landed in seconds and Terraform then retried that 404 until its 30 minute timeout. An
 # action polls the Location and never reads back. Observed live on 18 December 2026.
+#
+# When the module builds the package, the packageUri (blob URL plus SAS) goes in sensitive_body, a
+# write-only argument: it is sent with the request and never stored. sensitive_body_version decides
+# when azapi sends it: a new package is a new blob name, so it is sent; an unchanged package keeps
+# the version, so the SAS minted during that plan is not sent and nothing changes. A new blob URL or
+# api_version also replaces this resource through terraform_data.package_version, and a create
+# always sends the whole body.
+#
+# A caller-staged package_uri is the caller's own value and stays in the plain body, as before.
 resource "azapi_resource_action" "deploy" {
   type        = "Microsoft.Web/sites/extensions@${var.api_version}"
   resource_id = "${var.logic_app_id}/extensions/ZipDeploy"
   method      = "PUT"
 
-  body = {
+  body = local.build_package ? null : {
     properties = {
-      packageUri = local.package_uri
+      packageUri = var.package_uri
     }
   }
+
+  sensitive_body = local.build_package ? {
+    properties = {
+      packageUri = "${azurerm_storage_blob.package[0].url}?${local.package_sas}"
+    }
+  } : null
+
+  sensitive_body_version = local.build_package ? {
+    "properties.packageUri" = local.package_blob_name
+  } : null
 
   # The final poll returns the Kudu deployment record. A failed fetch or extract answers 200 with
   # provisioningState Failed and status 3; azapi's poller already treats that as an error (seen
@@ -232,6 +303,11 @@ resource "azapi_resource_action" "deploy" {
 
   lifecycle {
     replace_triggered_by = [terraform_data.package_version]
+
+    precondition {
+      condition     = !local.service_sas || try(data.azapi_resource.package_account[0].output.properties.allowSharedKeyAccess, null) != false
+      error_message = "package_storage.sas_type is \"service\", but the package storage account has shared key access turned off (allowSharedKeyAccess = false). A service SAS is signed with the account key, so the platform could never fetch the package. Either set package_storage.sas_type = \"user_delegation\" (the default; the runner then needs the Azure CLI, logged in, and Storage Blob Data Contributor on the account), or turn shared key access on for the package account (a separate deployment-package account, never the app's runtime storage)."
+    }
 
     postcondition {
       condition     = try(self.output.properties.provisioningState, "") != "Failed" && try(self.output.properties.status, 0) != 3
@@ -250,8 +326,13 @@ removed {
   }
 }
 
-# Carries the package identity into a replace trigger, so a content change re-runs the deployment
-# rather than being a no-op update on an action-shaped resource.
+# The deployment's identity: where the package lives (the blob URL, never its SAS, or the staged
+# package_uri) and the api-version the request is sent with. A change to either replaces the
+# deployment through replace_triggered_by, so the whole body, SAS included, is sent again; an
+# in-place update would send only what sensitive_body_version says has changed.
 resource "terraform_data" "package_version" {
-  input = local.package_uri
+  input = {
+    package_location = local.package_location
+    api_version      = var.api_version
+  }
 }

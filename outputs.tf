@@ -1,6 +1,6 @@
 output "package_uri" {
-  description = "The URI the platform was told to fetch the package from. Carries a short-lived read SAS when the module built the package, so treat it as sensitive."
-  value       = local.package_uri
+  description = "Where the package lives, without any SAS: the uploaded blob's URL when the module built the package, or the staged package_uri as given. The SAS itself is ephemeral and never stored. Kept sensitive because a staged package_uri may carry the caller's own SAS."
+  value       = local.package_location
   sensitive   = true
 }
 
