@@ -350,8 +350,9 @@ registers none by default, and the host module moves to `~> 5.0` alongside.
   and a network security perimeter. `ase_mode = "external"` builds a Microsoft Sentinel playbook on
   an external ASE instead, and `monitor_private_link = false` builds either mode without the Azure
   Monitor private link scope, for networks that share their private DNS. Not in the self-test: an
-  ASE bills from its first hour. Its README draws both modes, the apply order, the controls and the
-  network boundary, from [`docs/diagrams/private-ase.drawio`](./docs/diagrams/private-ase.drawio).
+  ASE bills from its first hour. Its README draws both modes, the stack without the private link
+  scope, the apply order, the controls and the network boundary, from
+  [`docs/diagrams/private-ase.drawio`](./docs/diagrams/private-ase.drawio).
 
 ## Developing
 

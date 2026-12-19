@@ -62,6 +62,10 @@ External mode:
 
 ![Libre DevOps - External ASE Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-External-mode.svg)
 
+External mode without the Azure Monitor private link scope (`monitor_private_link = false`):
+
+![Libre DevOps - External ASE Without AMPLS Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-External-mode--no-AMPLS.svg)
+
 ## Cost and time
 
 - **Time.** Allow about an hour for an ASE v3 to create, and several hours when zone redundant or
@@ -255,6 +259,10 @@ so a `traffic_analytics` block on the flow log has to name the workspace outside
 | `scm_ip_restriction_default_action` | `Deny`: in external mode each scm (Kudu) site refuses public traffic that no rule matches. | `Allow`: for a deploy that fails with `Deny` (see [External mode](#external-mode-sentinel-playbooks)). Internal mode does not use it. |
 | `monitor_private_link` | `true`: the DCE, the main workspace and Application Insights take ingestion only through an Azure Monitor private link scope. | `false`: no scope. The three take ingestion on their public endpoints with Microsoft Entra ID, and the ASE subnet's NSG allows TCP 443 to `AzureMonitor` (see [Azure Monitor without a private link scope](#azure-monitor-without-a-private-link-scope)). |
 
+Where each control acts, with every NSG rule:
+
+![Libre DevOps - ASE Controls Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-The-controls.svg)
+
 ### Turning the controls on in steps
 
 `nsp_access_mode`, `deny_other_outbound` and `package_sas_type` default to their secure values. If
@@ -282,9 +290,9 @@ terraform apply \
 Changing `package_sas_type` on a deployed stack, in either direction, needs the two `-replace`
 options, so each app fetches its package again with the new signature.
 
-Each variable, its default, and what is open at each of the four steps:
+What is open at each of the four steps:
 
-![Libre DevOps - ASE Controls Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-The-controls.svg)
+![Libre DevOps - ASE Control Steps Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Turning-the-controls-on.svg)
 
 ## External mode (Sentinel playbooks)
 
@@ -409,13 +417,16 @@ Why a scope is not always yours to deploy:
   endpoints that every workspace and component shares, so once the zones are linked, every network
   on that DNS sends that traffic to the scope's private addresses, whether or not the resource is
   in the scope.
-- **Private Only reaches further.** In Private Only mode, resources outside the scope cannot be
-  reached from any network that shares the DNS, in any subscription or tenant.
+- **Private Only reaches further.** In Private Only mode, a call on those shared endpoints to a
+  resource outside the scope is refused, from every network that shares the DNS, in any
+  subscription or tenant. Workspace ingestion has an endpoint per workspace and is not affected.
 - **One scope per DNS, one scope per network.** A second scope on the same DNS overrides the first
   one's zones, and a virtual network can connect to only one scope.
 
 So one workload's scope becomes the scope of every workload on that DNS. Where the DNS is shared it
 is a decision for the whole platform, not something an application stack can add for itself.
+
+![Libre DevOps - AMPLS Shared DNS Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Why-no-private-link-scope.svg)
 
 What the switch changes:
 
@@ -434,6 +445,8 @@ What the switch changes:
 What is given up: the path uses Microsoft's public endpoint, and the `AzureMonitor` tag covers every
 tenant's Azure Monitor, so the network no longer limits which Azure Monitor resources the subnet
 can reach. Authentication and the role on the DCR decide who can write.
+
+![Libre DevOps - Azure Monitor Without AMPLS Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Without-a-private-link-scope.svg)
 
 Set the switch before the first apply. Changing it on a deployed stack flips the DCE's public
 network access in place, and the DCE can go on refusing public calls with
