@@ -18,33 +18,29 @@ misconfigurations:
       - "**/.terraform/modules/**"
       - "libre-devops/**"
     statement: >-
-      Storage account network rules default action, raised against the DEPENDENCY module
-      libre-devops/logic-app-standard/azurerm, which this module composes with and does not own.
-      Trivy follows registry module sources during a scan, so a finding inside the host module
-      surfaces here even though nothing in this repository declares that resource. The host
-      module carries its own documented waiver for the same id, and its reasoning is correct
-      rather than a dodge: a Logic App Standard reaches its runtime storage from platform ranges,
-      so IP allow-listing is not a reliable lockdown and deny-by-default without private endpoints
-      would break the app. The working lockdown is VNet integration plus private endpoints, which
-      the host module's private_storage mode wires once the caller provides that topology. This
-      waiver is scoped to downloaded module paths only, so it can never mask a finding in this
-      repository's own code.
+      Storage account network rules default action, raised inside the host module
+      libre-devops/logic-app-standard/azurerm, which this module uses but does not own. Trivy
+      follows registry module sources, so the finding shows here although nothing in this
+      repository declares that resource. The host module carries its own waiver for the same id:
+      a Logic App Standard reaches its runtime storage from platform ranges, so an IP allow-list
+      is not a reliable lockdown and deny-by-default without private endpoints breaks the app.
+      The lockdown that works is VNet integration plus private endpoints, which the host module's
+      private_storage mode sets up. Scoped to downloaded module paths only, so it cannot hide a
+      finding in this repository's own code.
 
   - id: AVD-AZU-0012
     paths:
       - "examples/**"
     statement: >-
       Storage account network rules default action, on the example's deployment-package account
-      (built with libre-devops/storage-account/azurerm, network_rules.default_action Allow). Not an
-      oversight and not a default nobody chose: an earlier version of this example set Deny
-      with the AzureServices bypass and the live self-test failed with a 403 writing the package
-      blob. The bypass covers the platform FETCHING the package; it does not cover whatever runs
-      Terraform WRITING it, so deny-by-default breaks the deploy rather than securing it. The
-      working lockdowns are caller topology an example cannot hardcode: an ip_rules allowlist of
-      the build agent's egress IP alongside AzureServices, or a private endpoint on the blob
-      service with a self-hosted runner inside the VNet. Both are documented in the example and in
-      the README (Private networking). Scoped to examples/ so it can never mask a finding in the
-      module itself.
+      (libre-devops/storage-account/azurerm with network_rules.default_action Allow), set on
+      purpose. With Deny and the AzureServices bypass the self-test failed with a 403 writing the
+      package blob: the bypass covers the platform fetching the package, not whatever runs
+      Terraform writing it. The lockdowns that work depend on the caller's network, which an
+      example cannot know: an ip_rules allow-list of the runner's egress IP alongside
+      AzureServices, or a blob private endpoint with a self-hosted runner inside the VNet. Both
+      are in the example and in the README (Private networking). Scoped to examples/ so it cannot
+      hide a finding in the module itself.
 
   - id: AVD-AZU-0010
     paths:
@@ -56,6 +52,6 @@ misconfigurations:
       account, where the example sets bypass None on purpose: the ASE apps fetch the package
       through the account's blob private endpoint, whatever runs Terraform writes it from the one
       allow-listed IP (or from inside the VNet), and the account sits in a network security
-      perimeter in Enforced mode, where trusted-service exceptions are not honoured. Mirrors
-      examples/private-ase/.trivyignore.yaml. Scoped to downloaded module paths only, so it can
-      never mask a finding in this repository's own code.
+      perimeter in Enforced mode, which does not honour trusted-service exceptions. Mirrors
+      examples/private-ase/.trivyignore.yaml. Scoped to downloaded module paths only, so it cannot
+      hide a finding in this repository's own code.

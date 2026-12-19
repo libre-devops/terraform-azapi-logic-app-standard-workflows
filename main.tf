@@ -1,26 +1,17 @@
 # Logic App Standard workflow content, deployed as one package through azapi.
 #
-# The design fact this module exists to encode: ON STANDARD, A WORKFLOW IS NOT AN ARM RESOURCE.
-# There is no Microsoft.Web/sites/workflows type. A workflow is a file, <name>/workflow.json, in a
-# package the Functions host loads, alongside connections.json and host.json. So the Consumption
-# module's shape (one PUT per workflow, per-workflow lifecycle, deploy_tier ordering) has no
-# equivalent here and is deliberately not imitated.
+# On Standard a workflow is not an ARM resource. It is a file, <name>/workflow.json, in a package
+# the Functions host loads with connections.json and host.json. So there is no per-workflow
+# resource and no deploy_tier ordering, as the Consumption module has.
 #
-# What IS an ARM resource is the deployment itself: Microsoft.Web/sites/extensions named ZipDeploy,
-# carrying a packageUri the platform fetches. That is the whole reason this module is azapi rather
-# than a shell script:
-#   - it is a control-plane call, so it needs NO basic-auth publishing profile. The azurerm
-#     zip_deploy_file path does, which is why the Libre DevOps function app modules disable it and
-#     tell you to push from outside Terraform.
-#   - it plans, and the package hash is in the plan, so a content change is visible before apply.
+# The ARM resource is the deployment: Microsoft.Web/sites/extensions named ZipDeploy, with a
+# packageUri the platform fetches. It is a control-plane call, so it needs no basic-auth
+# publishing profile (the azurerm zip_deploy_file path does), and the package hash is in the plan.
 #
-# What it still cannot be is a per-workflow lifecycle. Removing a workflow means shipping a package
-# without it. That is the platform's model, not a limitation of this module, and pretending
-# otherwise would be the dishonest option.
+# Removing a workflow means deploying a package without it.
 
 locals {
-  # The scaffolded Standard host.json. Overridable, but this is what a `func init` Standard project
-  # is born with and what the portal expects to find. app_insights_enhanced_telemetry adds the
+  # The host.json a new Standard project starts with. app_insights_enhanced_telemetry adds the
   # workflow runtime setting that switches Application Insights to the enhanced (v2) telemetry.
   default_host_json = jsonencode(merge(
     {
@@ -41,13 +32,11 @@ locals {
     } : {},
   ))
 
-  # Each workflow becomes <name>/workflow.json. Two input shapes are accepted because both are
-  # what Azure hands you: a Standard workflow.json already wrapped as {"definition": ..., "kind":
-  # ...}, or a bare definition. A workflow definition has no top-level "definition" key of its own,
-  # so the unwrap is unambiguous, exactly as in the Consumption module.
-  #
-  # The definition itself is never reshaped. That is what keeps a committed template diffable
-  # against a fresh portal export.
+  # Each workflow becomes <name>/workflow.json. Two input shapes are accepted, as Azure gives
+  # both: a Standard workflow.json wrapped as {"definition": ..., "kind": ...}, or a bare
+  # definition. A definition has no top-level "definition" key of its own, so the unwrap is
+  # unambiguous. The definition is never reshaped, so a template stays diffable against a fresh
+  # portal export.
   decoded = { for k, w in var.workflows : k => jsondecode(w.definition) }
 
   workflow_files = {
@@ -57,10 +46,8 @@ locals {
     })
   }
 
-  # connections.json. The authentication block is written in the AZURE format, never the Visual
-  # Studio Code format: locally a managed API connection authenticates with a Raw scheme and an
-  # appsetting key, and releasing that shape unchanged is the classic Standard deployment failure.
-  # ManagedServiceIdentity is what Azure expects, and what the app's own identity uses.
+  # connections.json, in the Azure format. Locally, Visual Studio Code writes a managed API
+  # connection with a Raw scheme and an appsetting key; Azure expects ManagedServiceIdentity.
   #
   # authentication is the app reaching the connection's token store; connectionProperties is the
   # connection reaching its target, written only when target_audience is set. Each takes an
@@ -178,9 +165,9 @@ data "archive_file" "package" {
   }
 }
 
-# The blob name carries the content hash, so a content change is a NEW blob and therefore a new
-# blob URL, which is what re-triggers the deployment below. Overwriting one blob in place would
-# leave the URL unchanged and the deploy would not fire.
+# The blob name carries the content hash, so a content change is a new blob with a new URL, and
+# that is what triggers the deployment below. Overwriting one blob would keep the URL, and the
+# deployment would not run.
 resource "azurerm_storage_blob" "package" {
   count = local.build_package ? 1 : 0
 
@@ -194,14 +181,12 @@ resource "azurerm_storage_blob" "package" {
 }
 
 # sas_type = "user_delegation" (the default). A read-only, https-only, blob-scoped user delegation
-# SAS, signed with a user delegation key that the Azure CLI fetches from the account's blob service
-# with the runner's own Entra token. No account key is involved, so the package account can (and by
-# default in libre-devops/storage-account 5.2 does) have shared key access off.
+# SAS, signed with a user delegation key the Azure CLI fetches with the runner's own Entra token.
+# No account key is involved, so the package account can have shared key access off.
 #
-# No ARM action mints a user delegation key or SAS (listAccountSas and listServiceSas are both
-# key-signed), azurerm and azapi offer nothing for it, and Terraform has no HMAC function, so the
-# CLI is the signer. The resource is ephemeral and its only consumer is a write-only argument, so
-# the token never reaches the plan or the state.
+# The Azure CLI is the signer because no ARM action mints a user delegation SAS (listAccountSas and
+# listServiceSas are key-signed) and Terraform has no HMAC function. The resource is ephemeral and
+# feeds only a write-only argument, so the token never reaches the plan or the state.
 #
 # Its blob name argument is unknown until a new blob is uploaded: for a new package the command
 # therefore runs during the apply, after the upload (which is the proof that the runner's
@@ -278,9 +263,8 @@ locals {
 #
 # It is sent as an action, not a resource. The PUT answers 202 with a Location that polls to the
 # deployment record, but ARM has no GET route for sites/extensions/ZipDeploy (404 "No route
-# registered"). azapi_resource reads every resource back after creating it, so up to 5.0.x the
-# deploy landed in seconds and Terraform then retried that 404 until its 30 minute timeout. An
-# action polls the Location and never reads back.
+# registered"), and azapi_resource reads every resource back after creating it. An action polls
+# the Location and never reads back.
 #
 # When the module builds the package, the packageUri (blob URL plus SAS) goes in sensitive_body, a
 # write-only argument: it is sent with the request and never stored. sensitive_body_version decides
@@ -289,7 +273,7 @@ locals {
 # api_version also replaces this resource through terraform_data.package_version, and a create
 # always sends the whole body.
 #
-# A caller-staged package_uri is the caller's own value and stays in the plain body, as before.
+# A caller-staged package_uri is the caller's own value and stays in the plain body.
 resource "azapi_resource_action" "deploy" {
   type        = "Microsoft.Web/sites/extensions@${var.api_version}"
   resource_id = "${var.logic_app_id}/extensions/ZipDeploy"
@@ -312,8 +296,8 @@ resource "azapi_resource_action" "deploy" {
   } : null
 
   # The final poll returns the Kudu deployment record. A failed fetch or extract answers 200 with
-  # provisioningState Failed and status 3; azapi's poller already treats that as an error (seen
-  # live), and the postcondition is a second guard should a provider release stop doing so.
+  # provisioningState Failed and status 3. azapi's poller treats that as an error; the
+  # postcondition is a second guard in case a provider release stops doing so.
   response_export_values = ["properties.provisioningState", "properties.status", "properties.complete", "properties.end_time"]
 
   lifecycle {

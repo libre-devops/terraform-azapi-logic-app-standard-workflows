@@ -1,5 +1,5 @@
 variable "logic_app_id" {
-  description = "Resource id of the EXISTING Logic App Standard site the workflows deploy into (Microsoft.Web/sites). This module owns content, never the host: the plan, storage account and site come from libre-devops/logic-app-standard/azurerm or your own configuration."
+  description = "Resource id of the existing Logic App Standard site (Microsoft.Web/sites) the workflows deploy into. This module never creates the host: the plan, storage account and site come from libre-devops/logic-app-standard/azurerm, terraform-azapi-logic-app-standard or your own configuration."
   type        = string
 
   validation {
@@ -10,23 +10,21 @@ variable "logic_app_id" {
 
 variable "workflows" {
   description = <<-EOT
-    The workflows to deploy, keyed by workflow name. The key becomes the folder name in the
-    package, so it is the name shown in the portal and in every run history entry.
+    The workflows to deploy, keyed by workflow name. The key is the folder name in the package
+    and the name shown in the portal and in run history.
 
-      definition  The workflow.json content, as a STRING, normally rendered with templatefile.
-                  Two shapes are accepted, because both are what Azure gives you:
+      definition  The workflow.json content as a string, normally rendered with templatefile.
+                  Two shapes are accepted:
                     a Standard workflow.json   {"definition": {...}, "kind": "Stateful"}
                     a bare definition          {"$schema": ..., "triggers": {...}, ...}
-                  A bare definition is wrapped with `kind` below. An already-wrapped shape keeps
-                  its own kind unless `kind` is set here, which wins.
+                  A bare definition is wrapped with `kind` below. A wrapped one keeps its own
+                  kind unless `kind` is set here.
 
-      kind        Stateful (default) or Stateless. Stateless has a 5 minute execution ceiling and
-                  no run history, which is the wrong trade for almost every playbook: the Libre
-                  DevOps standard says Stateful unless you have MEASURED that 5 minutes is always
-                  enough.
+      kind        Stateful (default) or Stateless. Stateless has a 5 minute limit and no run
+                  history; use it only when every run is sure to finish within 5 minutes.
 
-    There is no deploy_tier here, unlike the Consumption module. Every workflow in a Standard app
-    ships in one package and the host loads them together, so there is no ordering to express.
+    All workflows ship in one package and the host loads them together, so there is no ordering
+    to set.
   EOT
 
   type = map(object({
@@ -78,19 +76,16 @@ variable "workflows" {
 variable "managed_api_connections" {
   description = <<-EOT
     Managed API connections written into connections.json, keyed by the name the workflows
-    reference. Standard is not Consumption here, and the differences bite:
+    reference.
 
-      - Standard uses V2 connections, and every one needs an access policy granting the app's
-        identity access; access policies exist for Standard (V2) connections only. This module
-        does not create those policies: they belong with the connection, not with the content
-        (libre-devops/api-connection/azapi 5.1.0 creates them, and its
-        standard_managed_api_connections output feeds this variable directly).
-      - The authentication block must be the AZURE format, not the Visual Studio Code format.
-        managed_identity_auth writes {"type": "ManagedServiceIdentity"}, which is what Azure
-        expects; the local VS Code shape (Raw plus an appsetting key) must be converted before
-        release, and forgetting is the classic Standard deployment failure.
+      - Standard uses V2 connections, and each needs an access policy granting the app's identity
+        access. This module does not create the policies. libre-devops/api-connection/azapi 5.1.0
+        or later creates them, and its standard_managed_api_connections output fits this
+        variable as it is.
+      - managed_identity_auth (default true) writes {"type": "ManagedServiceIdentity"}, the Azure
+        format. The Visual Studio Code shape (Raw plus an appsetting key) does not work in Azure.
 
-    Two authentication blocks, as Microsoft's connections.json has them:
+    Two authentication blocks, as connections.json has them:
 
       - authentication: how the app reaches the connection's token store. identity_id names a
         user-assigned identity for it; null uses the app's system-assigned identity.
@@ -143,13 +138,13 @@ variable "managed_api_connections" {
 }
 
 variable "service_provider_connections" {
-  description = "Service provider (built-in) connections written into connections.json, keyed by name, each an object passed through as authored. These are the in-process connectors (Azure Blob, Service Bus, SQL and friends), which use no managed connector infrastructure and therefore carry no access policy and no managed API id."
+  description = "Service provider (built-in) connections written into connections.json, keyed by name, each an object passed through as written. These are the built-in connectors (Azure Blob, Service Bus, SQL and others), which run in the app and need no access policy or managed API id."
   type        = any
   default     = {}
 }
 
 variable "host_json" {
-  description = "host.json content, as a string. Defaults to the extension bundle host.json a Standard project is scaffolded with. Override to pin a different bundle range or to set runtime options."
+  description = "host.json content, as a string. Defaults to the extension bundle host.json a new Standard project starts with. Override to pin a different bundle range or to set runtime options."
   type        = string
   default     = null
 
@@ -238,7 +233,7 @@ variable "api_version" {
 }
 
 variable "storage_api_version" {
-  description = "API version used only with service SAS for the package storage account read (its allowSharedKeyAccess setting) and its listServiceSas action. Both are plain ARM calls that azapi does not check against its embedded schema, so there is no schema_validation_enabled to set for them."
+  description = "API version for the package storage account calls made with the service SAS only: reading allowSharedKeyAccess and the listServiceSas action. azapi does not check these calls against its schema, so they have no schema_validation_enabled setting."
   type        = string
   default     = "2025-01-01"
 
@@ -255,7 +250,7 @@ variable "package_blob_prefix" {
 }
 
 variable "package_output_path" {
-  description = "Where the built zip is written locally before upload. Defaults to the root module's .terraform directory, which is already gitignored and already ephemeral."
+  description = "Where the built zip is written locally before upload. Defaults to the root module's .terraform directory, which is normally git-ignored."
   type        = string
   default     = null
 }

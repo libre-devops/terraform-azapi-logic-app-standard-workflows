@@ -1,5 +1,5 @@
-# Checks warn; they never block. Everything the PLATFORM rejects is a variable validation instead,
-# so it fails the plan. These are the things that deploy cleanly and bite later.
+# Checks warn and never block. Anything Azure would reject is a variable validation instead, so it
+# fails the plan. These checks cover settings that deploy but cause trouble later.
 
 check "connections_are_referenced" {
   assert {

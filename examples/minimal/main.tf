@@ -22,9 +22,7 @@ module "rg" {
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
 
-# The HOST. This module deliberately does not own it: plan, storage and site are the azurerm
-# module's job, and duplicating a mature host module to make one call look tidier would be a
-# worse trade than composing.
+# The host: plan, runtime storage and site. The workflows module never creates these.
 module "logic_app_standard" {
   source  = "libre-devops/logic-app-standard/azurerm"
   version = "~> 5.2"
@@ -35,18 +33,16 @@ module "logic_app_standard" {
 
   logic_apps = {
     (local.logic_name) = {
-      # The minimal example omits Key Vault. The private ASE example keeps the reference.
+      # No Key Vault in this example. The private ASE example needs none for storage either: its
+      # apps reach their runtime storage with a managed identity, so there is no key to keep.
       storage_connection_string_in_key_vault = false
     }
   }
 }
 
-# Somewhere to stage the deployment package. ARM carries no bytes, so the package has to sit
-# somewhere the platform can GET it.
-#
-# Deliberately NOT the Logic App's own runtime storage account: that account holds the app's
-# content share, state and run history, and mixing deployment artefacts into it makes the blast
-# radius of a storage mistake much larger than it needs to be.
+# The package account. ZipDeploy sends only a URL, so the package sits in a blob the app fetches.
+# It is a separate account from the app's runtime storage, which holds the app's state and run
+# history.
 module "package_storage" {
   source  = "libre-devops/storage-account/azurerm"
   version = "~> 5.2"
@@ -59,22 +55,12 @@ module "package_storage" {
     (local.sa_name) = {
       containers = { deployments = {} }
 
-      # Allow, deliberately, and this was PROVEN the hard way: an earlier version of this example
-      # set default_action Deny with the AzureServices bypass to satisfy a Trivy finding, and the
-      # live self-test failed with
-      #
-      #   checking for existing Blob "...zip" ... unexpected status 403 (This request is not
-      #   authorized to perform this operation.)
-      #
-      # A deployment-package account has to be writable by the CI runner or agent doing the deploy
-      # and readable by the app fetching the package, so denying by default breaks the deploy
-      # rather than securing it.
-      #
-      # The working lockdowns are caller topology, not something an example can hardcode:
-      #   - ip_rules allow-listing the build agent's egress IP and the app's outbound IPs, or
-      #   - a private endpoint on the blob service with a self-hosted runner inside the VNet.
-      #
-      # Trivy AVD-AZU-0012 is waived for this example with that reasoning; see .trivyignore.yaml.
+      # Allow, so a hosted runner can write the package. With Deny and the AzureServices bypass
+      # the upload fails with 403 "This request is not authorized to perform this operation":
+      # the bypass covers the app fetching the package, not the runner writing it. To lock it
+      # down, allow-list the runner's egress IP and the app's outbound IPs in ip_rules, or use a
+      # blob private endpoint with a runner inside the VNet. Trivy AVD-AZU-0012 is waived for
+      # this; see .trivyignore.yaml.
       network_rules = {
         default_action = "Allow"
       }
@@ -82,10 +68,10 @@ module "package_storage" {
   }
 }
 
-# The provider sets storage_use_azuread, so the package upload is an Entra data-plane write and
-# whatever runs Terraform needs a blob data role on the package account. Owner on the subscription
-# is not enough: data roles are separate, and the CI self-test failed with 403 "This request is not
-# authorized to perform this operation using this permission" until this grant existed.
+# The provider sets storage_use_azuread, so the upload uses Microsoft Entra ID and whatever runs
+# Terraform needs a blob data role on the package account. Owner on the subscription is not
+# enough: without this grant the upload fails with 403 "This request is not authorized to perform
+# this operation using this permission".
 data "azurerm_client_config" "current" {}
 
 module "package_writer" {
@@ -101,8 +87,8 @@ module "package_writer" {
   }
 }
 
-# A new role assignment takes a while to reach the storage data plane. The workflows module reads
-# the account id through this resource, so the package upload waits for it.
+# A new role assignment can take a few minutes to reach the storage data plane. The workflows
+# module reads the account id through this resource, so the upload waits for it.
 resource "time_sleep" "package_writer" {
   create_duration = "180s"
 
@@ -113,8 +99,8 @@ resource "time_sleep" "package_writer" {
   depends_on = [module.package_writer, module.package_storage]
 }
 
-# The CONTENT. One workflow, rendered from a portal-shaped template with one scalar token, shipped
-# as a package and deployed through the ARM ZipDeploy extension.
+# The content: one workflow, rendered from a template with one token, deployed as a package
+# through the ARM ZipDeploy extension.
 module "logic_app_workflows" {
   source = "../../"
 

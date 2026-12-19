@@ -5,7 +5,7 @@ output "package_uri" {
 }
 
 output "package_sha256" {
-  description = "SHA256 of the built package. This is the promotion and rollback record: it is what changed when the deployment re-ran, and the only stable identity a Standard content deploy has."
+  description = "SHA256 of the built package: the record of what was deployed, for promotion and rollback. Null when package_uri was supplied."
   value       = local.build_package ? data.archive_file.package[0].output_sha256 : null
 }
 
@@ -15,7 +15,7 @@ output "package_blob_name" {
 }
 
 output "package_files" {
-  description = "The package contents by path, as deployed. Useful in a test to assert what was built without unzipping anything."
+  description = "The package contents by path, as deployed. Useful in tests to check what was built without unzipping it."
   value       = keys(local.package_files)
 }
 

@@ -10,14 +10,14 @@ misconfigurations:
     statement: >-
       Storage account network rules default action, raised inside the two registry modules this
       example calls for storage. In libre-devops/logic-app-standard/azurerm (the app's runtime
-      account) the host module carries its own documented waiver: a Logic App Standard reaches its
-      runtime storage from platform ranges, so deny-by-default without private endpoints would
-      break the app, and the working lockdown is its private_storage mode with VNet integration
-      and private endpoints. In libre-devops/storage-account/azurerm (the deployment-package
-      account) the example sets default_action Allow on purpose: an earlier version set Deny with
-      the AzureServices bypass and the live self-test failed with a 403 writing the package blob.
-      The account must be writable by whatever runs Terraform and readable by the app fetching the
-      package; the working lockdowns are caller topology an example cannot hardcode (an ip_rules
-      allow-list of the runner's egress IP and the app's outbound IPs, or a blob private endpoint
-      with a self-hosted runner inside the VNet), documented in main.tf and in the README. Scoped
-      to downloaded module paths only, so it can never mask a finding in this example's own code.
+      account) the host module carries its own waiver: a Logic App Standard reaches its runtime
+      storage from platform ranges, so deny-by-default without private endpoints breaks the app,
+      and the lockdown that works is its private_storage mode with VNet integration and private
+      endpoints. In libre-devops/storage-account/azurerm (the deployment-package account) the
+      example sets default_action Allow on purpose: with Deny and the AzureServices bypass the
+      self-test failed with a 403 writing the package blob. The account must be writable by
+      whatever runs Terraform and readable by the app; the lockdowns that work depend on the
+      caller's network (an ip_rules allow-list of the runner's egress IP and the app's outbound
+      IPs, or a blob private endpoint with a self-hosted runner inside the VNet), and are in
+      main.tf and the README. Scoped to downloaded module paths only, so it cannot hide a finding
+      in this example's own code.
