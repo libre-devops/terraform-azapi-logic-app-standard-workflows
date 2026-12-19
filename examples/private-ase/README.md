@@ -642,6 +642,10 @@ module "tags" {
   deployed_branch = var.deployed_branch
   deployed_repo   = var.deployed_repo
   additional_tags = { Application = "terraform-azapi-logic-app-standard-workflows" }
+
+  # LastUpdated changes on every plan. Left on, each later apply (a control turned on, say) would
+  # update every resource's tags and replace the flow log.
+  include_timestamp_tags = false
 }
 
 module "rg" {
