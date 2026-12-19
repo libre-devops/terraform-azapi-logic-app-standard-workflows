@@ -336,7 +336,7 @@ Sources:
 | RBAC vault with private DNS at `privatelink.vaultcore.azure.net` | `libre-devops/keyvault/azurerm` |
 | VNet flow log to its own storage account | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
-| DCE (public access off; ARM takes no identity on an endpoint) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
+| DCE (public access off; ARM takes no identity on an endpoint) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
 | Diagnostic settings into the workspace for the perimeter, the vault, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
@@ -676,7 +676,7 @@ Not checked: that Application Insights telemetry follows the private link scope 
 6. **Changes since run 3 await live verification.** The earlier run had no ASE internal
    encryption, no Key Vault, shared keys on all three storage accounts, and only perimeter
    diagnostics. The new plans enable internal encryption and managed identities, use
-   AzAPI for the ASE and DCE, add a private vault and diagnostics, sign packages by user
+   AzAPI for the ASE, add a private vault and diagnostics, sign packages by user
    delegation, disable workspace local authentication, restrict outbound traffic and
    configure VNet flow logs. App 2 has a custom role limited to listing callback URLs on
    app 1. The two runtime accounts still need keys. See the [keyless design](KEYLESS-HOST.md).
@@ -1213,15 +1213,15 @@ module "application_insights" {
 # logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
 # the DCR, hence the depends_on.
 #
-# The endpoint has no managed identity, because ARM takes none on
+# The azurerm module: azurerm can express everything this endpoint and rule need, so there is no
+# gap for azapi to fill. The endpoint has no managed identity, because ARM takes none on
 # Microsoft.Insights/dataCollectionEndpoints: a request with one is refused with
 # CannotSetResourceIdentity, "The supported types are 'None'", on every API version up to
 # 2024-03-11 (found in run 4 and repeated with az deployment group validate, which creates
-# nothing). The perimeter association does not need one: the endpoint is the target of the apps'
-# calls, and runs 1 and 3 ingested through it with no identity.
+# nothing). Runs 1 and 3 ingested through an endpoint with no identity in an Enforced perimeter.
 module "data_collection" {
-  source  = "libre-devops/data-collection/azapi"
-  version = "~> 5.0"
+  source  = "libre-devops/data-collection/azurerm"
+  version = "~> 5.1"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -1232,7 +1232,8 @@ module "data_collection" {
       description                   = "Logs ingestion for the private ASE proof, reached only through the private link scope."
       public_network_access_enabled = false
 
-      # Explicit, because the module's 5.0.0 default is SystemAssigned, which fails the create.
+      # Explicit, because module 5.1.0 patches a system-assigned identity on by default, and ARM
+      # refuses it. None means no patch.
       identity = { type = "None" }
     }
   }
@@ -2128,7 +2129,7 @@ module "automation_rule" {
 | <a name="module_application_insights"></a> [application\_insights](#module\_application\_insights) | libre-devops/application-insights/azurerm | ~> 5.1 |
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
 | <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
-| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azapi | ~> 5.0 |
+| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azurerm | ~> 5.1 |
 | <a name="module_diagnostics"></a> [diagnostics](#module\_diagnostics) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
 | <a name="module_flow_log_storage"></a> [flow\_log\_storage](#module\_flow\_log\_storage) | libre-devops/storage-account/azurerm | ~> 5.2 |
 | <a name="module_flow_logs"></a> [flow\_logs](#module\_flow\_logs) | git::https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs.git | 2ccbf83dbf431f3efb2e38f0e16465afeb14be16 |

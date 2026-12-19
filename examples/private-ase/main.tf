@@ -494,15 +494,15 @@ module "application_insights" {
 # logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
 # the DCR, hence the depends_on.
 #
-# The endpoint has no managed identity, because ARM takes none on
+# The azurerm module: azurerm can express everything this endpoint and rule need, so there is no
+# gap for azapi to fill. The endpoint has no managed identity, because ARM takes none on
 # Microsoft.Insights/dataCollectionEndpoints: a request with one is refused with
 # CannotSetResourceIdentity, "The supported types are 'None'", on every API version up to
 # 2024-03-11 (found in run 4 and repeated with az deployment group validate, which creates
-# nothing). The perimeter association does not need one: the endpoint is the target of the apps'
-# calls, and runs 1 and 3 ingested through it with no identity.
+# nothing). Runs 1 and 3 ingested through an endpoint with no identity in an Enforced perimeter.
 module "data_collection" {
-  source  = "libre-devops/data-collection/azapi"
-  version = "~> 5.0"
+  source  = "libre-devops/data-collection/azurerm"
+  version = "~> 5.1"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -513,7 +513,8 @@ module "data_collection" {
       description                   = "Logs ingestion for the private ASE proof, reached only through the private link scope."
       public_network_access_enabled = false
 
-      # Explicit, because the module's 5.0.0 default is SystemAssigned, which fails the create.
+      # Explicit, because module 5.1.0 patches a system-assigned identity on by default, and ARM
+      # refuses it. None means no patch.
       identity = { type = "None" }
     }
   }

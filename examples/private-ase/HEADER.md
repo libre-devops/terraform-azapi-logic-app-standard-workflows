@@ -336,7 +336,7 @@ Sources:
 | RBAC vault with private DNS at `privatelink.vaultcore.azure.net` | `libre-devops/keyvault/azurerm` |
 | VNet flow log to its own storage account | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
-| DCE (public access off; ARM takes no identity on an endpoint) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
+| DCE (public access off; ARM takes no identity on an endpoint) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
 | Diagnostic settings into the workspace for the perimeter, the vault, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
@@ -676,7 +676,7 @@ Not checked: that Application Insights telemetry follows the private link scope 
 6. **Changes since run 3 await live verification.** The earlier run had no ASE internal
    encryption, no Key Vault, shared keys on all three storage accounts, and only perimeter
    diagnostics. The new plans enable internal encryption and managed identities, use
-   AzAPI for the ASE and DCE, add a private vault and diagnostics, sign packages by user
+   AzAPI for the ASE, add a private vault and diagnostics, sign packages by user
    delegation, disable workspace local authentication, restrict outbound traffic and
    configure VNet flow logs. App 2 has a custom role limited to listing callback URLs on
    app 1. The two runtime accounts still need keys. See the [keyless design](KEYLESS-HOST.md).
