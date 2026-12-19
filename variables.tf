@@ -178,23 +178,13 @@ variable "extra_files" {
 
 variable "package_storage" {
   description = <<-EOT
-    Where the package is staged so the platform can fetch it. ARM carries no bytes, so the zip has
-    to live at a URI the Logic App can GET.
-
-      storage_account_id    Resource id of the account holding the container. Keep it separate
-                            from the app's runtime storage, and keep shared key access on: the
-                            read SAS is a service SAS, signed with the account key (a
-                            precondition fails the plan when the account has it off).
-      container_name        An EXISTING private container. The read SAS below is the access.
-      sas_expiry_hours      Lifetime of the read SAS minted for the deploy. Short on purpose: it
-                            only has to outlive the apply.
-
-    The SAS is minted by the storage resource provider (listServiceSas) for the package blob only,
-    read only and https only, so whatever runs Terraform needs
-    Microsoft.Storage/storageAccounts/read and listServiceSas/action on the account (Storage
-    Account Contributor has both), never its keys. The upload itself is a data-plane write from
-    wherever Terraform runs: see the README before putting this account behind a private endpoint.
-
+    Supply storage_account_id and an existing private container_name on a separate package
+    account. The runner needs access to its blob endpoint and permission to upload.
+    sas_type defaults to "user_delegation". Sign in to the Azure CLI as the Terraform identity
+    and grant Storage Blob Data Contributor at account scope. Shared key access can stay off.
+    Use "service" on runners without the CLI. This needs shared key access enabled and the
+    Microsoft.Storage/storageAccounts/read and listServiceSas/action permissions on the account.
+    Both signatures allow HTTPS reads of one blob. sas_expiry_hours defaults to two hours.
     Leave null and set package_uri instead if you stage the package yourself.
   EOT
 
@@ -202,12 +192,21 @@ variable "package_storage" {
     storage_account_id = string
     container_name     = string
     sas_expiry_hours   = optional(number, 2)
+    sas_type           = optional(string, "user_delegation")
   })
   default = null
 
   validation {
-    condition     = var.package_storage == null || try(var.package_storage.sas_expiry_hours, 2) >= 1
-    error_message = "sas_expiry_hours must be at least 1."
+    condition     = var.package_storage == null || contains(["user_delegation", "service"], try(var.package_storage.sas_type, "user_delegation"))
+    error_message = "package_storage.sas_type must be \"user_delegation\" (the default: signed with the runner's Entra identity through the Azure CLI, shared key access can be off) or \"service\" (signed with the account key through listServiceSas, for runners without the Azure CLI; shared key access must be on)."
+  }
+
+  validation {
+    condition = var.package_storage == null ? true : (
+      var.package_storage.sas_expiry_hours >= 1 &&
+      (var.package_storage.sas_type != "user_delegation" || var.package_storage.sas_expiry_hours <= 168)
+    )
+    error_message = "Use at least one hour. User delegation keys have a seven day maximum (168 hours)."
   }
 
   validation {
@@ -239,7 +238,7 @@ variable "api_version" {
 }
 
 variable "storage_api_version" {
-  description = "API version for the package storage account read (its allowSharedKeyAccess setting) and its listServiceSas action. Both are plain ARM calls that azapi does not check against its embedded schema, so there is no schema_validation_enabled to set for them."
+  description = "API version used only with service SAS for the package storage account read (its allowSharedKeyAccess setting) and its listServiceSas action. Both are plain ARM calls that azapi does not check against its embedded schema, so there is no schema_validation_enabled to set for them."
   type        = string
   default     = "2025-01-01"
 

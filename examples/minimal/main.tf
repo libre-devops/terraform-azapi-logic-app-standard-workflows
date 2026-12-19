@@ -27,14 +27,17 @@ module "rg" {
 # worse trade than composing.
 module "logic_app_standard" {
   source  = "libre-devops/logic-app-standard/azurerm"
-  version = "~> 5.0"
+  version = "~> 5.2"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
   tags              = module.tags.tags
 
   logic_apps = {
-    (local.logic_name) = {}
+    (local.logic_name) = {
+      # The minimal example omits Key Vault. The private ASE example keeps the reference.
+      storage_connection_string_in_key_vault = false
+    }
   }
 }
 
@@ -46,7 +49,7 @@ module "logic_app_standard" {
 # radius of a storage mistake much larger than it needs to be.
 module "package_storage" {
   source  = "libre-devops/storage-account/azurerm"
-  version = "~> 5.0"
+  version = "~> 5.2"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -54,8 +57,7 @@ module "package_storage" {
 
   storage_accounts = {
     (local.sa_name) = {
-      # The package SAS is a service SAS, which Azure signs with the account key.
-      shared_access_key_enabled = true
+      containers = { deployments = {} }
 
       # Allow, deliberately, and this was PROVEN the hard way: an earlier version of this example
       # set default_action Deny with the AzureServices bypass to satisfy a Trivy finding, and the
@@ -78,13 +80,6 @@ module "package_storage" {
       }
     }
   }
-}
-
-# No libre-devops module creates blob containers yet, so this one resource stays bare.
-resource "azurerm_storage_container" "packages" {
-  name                  = "deployments"
-  storage_account_id    = module.package_storage.ids[local.sa_name]
-  container_access_type = "private"
 }
 
 # The provider sets storage_use_azuread, so the package upload is an Entra data-plane write and
@@ -115,7 +110,7 @@ resource "time_sleep" "package_writer" {
     storage_account_id = module.package_storage.ids[local.sa_name]
   }
 
-  depends_on = [module.package_writer]
+  depends_on = [module.package_writer, module.package_storage]
 }
 
 # The CONTENT. One workflow, rendered from a portal-shaped template with one scalar token, shipped
@@ -127,7 +122,7 @@ module "logic_app_workflows" {
 
   package_storage = {
     storage_account_id = time_sleep.package_writer.triggers.storage_account_id
-    container_name     = azurerm_storage_container.packages.name
+    container_name     = module.package_storage.containers["${local.sa_name}/deployments"].name
   }
 
   workflows = {

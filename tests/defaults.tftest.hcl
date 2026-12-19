@@ -5,6 +5,22 @@
 # The blob url is left to the mock, so each new blob gets its own, as a real one carries its name.
 mock_provider "azurerm" {}
 
+mock_provider "local" {
+  mock_ephemeral "local_command" {
+    defaults = {
+      exit_code = 0
+      stdout    = "sv=2025-01-01&sp=r&sig=test-delegation\n"
+    }
+  }
+}
+
+mock_provider "local" {
+  alias = "failed"
+  mock_ephemeral "local_command" {
+    defaults = { exit_code = 1, stdout = "" }
+  }
+}
+
 # The package account read returns only its shared key setting, and listServiceSas returns only the
 # token: no account key appears anywhere in the module.
 mock_provider "azapi" {
@@ -14,9 +30,9 @@ mock_provider "azapi" {
     }
   }
 
-  mock_resource "azapi_resource_action" {
+  mock_ephemeral "azapi_resource_action" {
     defaults = {
-      sensitive_output = { serviceSasToken = "sv=2025-01-01&sr=b&sp=r&spr=https&sig=mock" }
+      output = { serviceSasToken = "sv=2025-01-01&sr=b&sp=r&spr=https&sig=mock" }
     }
   }
 }
@@ -266,71 +282,41 @@ run "managed_identity_auth_is_written_in_the_azure_format" {
   }
 }
 
-# The SAS comes from listServiceSas on the package account: blob scoped, read only, https only,
-# with its window pinned to the package version. Nothing in state carries an account key.
-run "sas_is_minted_by_list_service_sas" {
+# Ephemeral token values and write-only arguments cannot be read back from state.
+run "delegation_is_the_default" {
   command = apply
-
   assert {
     condition = (
-      azapi_resource_action.package_sas[0].action == "ListServiceSas" &&
-      azapi_resource_action.package_sas[0].method == "POST" &&
-      azapi_resource_action.package_sas[0].resource_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-test/providers/Microsoft.Storage/storageAccounts/stldouksprd001" &&
-      startswith(azapi_resource_action.package_sas[0].type, "Microsoft.Storage/storageAccounts@")
+      local.user_delegation_sas && !local.service_sas &&
+      slice(local.delegation_arguments, 0, 9) == tolist([
+        "storage", "blob", "generate-sas", "--blob-url", output.package_uri, "--permissions", "r", "--https-only", "--expiry"
+      ]) &&
+      contains(local.delegation_arguments, "--as-user") &&
+      contains(local.delegation_arguments, "login") &&
+      length(data.azapi_resource.package_account) == 0 &&
+      azapi_resource_action.deploy.body == null &&
+      azapi_resource_action.deploy.sensitive_body_version["properties.packageUri"] == output.package_blob_name &&
+      output.package_uri == azurerm_storage_blob.package[0].url &&
+      terraform_data.package_version.output.package_location == output.package_uri &&
+      terraform_data.package_version.output.api_version == var.api_version
     )
-    error_message = "The SAS should come from the ListServiceSas action on the package storage account."
-  }
-
-  assert {
-    condition = (
-      azapi_resource_action.package_sas[0].body.canonicalizedResource == "/blob/stldouksprd001/deployments/${azurerm_storage_blob.package[0].name}" &&
-      azapi_resource_action.package_sas[0].body.signedResource == "b" &&
-      azapi_resource_action.package_sas[0].body.signedPermission == "r" &&
-      azapi_resource_action.package_sas[0].body.signedProtocol == "https"
-    )
-    error_message = "The SAS should be read only, https only, and scoped to the package blob."
-  }
-
-  assert {
-    condition = (
-      azapi_resource_action.package_sas[0].body.signedStart == time_static.sas[0].rfc3339 &&
-      azapi_resource_action.package_sas[0].body.signedExpiry == timeadd(time_static.sas[0].rfc3339, "2h")
-    )
-    error_message = "The SAS window should be pinned to the package version, two hours by default."
-  }
-
-  assert {
-    condition     = local.package_uri == "${azurerm_storage_blob.package[0].url}?sv=2025-01-01&sr=b&sp=r&spr=https&sig=mock"
-    error_message = "The packageUri should be the blob URL plus the minted token."
-  }
-
-  assert {
-    condition     = azapi_resource_action.deploy.body.properties.packageUri == local.package_uri && terraform_data.package_version.output == local.package_uri
-    error_message = "The deployment and its replace trigger should carry the packageUri."
+    error_message = "The default should sign with Entra and store only the blob URL and version."
   }
 }
 
-# Planned again with nothing changed: the action keeps its body and its token, so the packageUri is
-# known and identical, which means no new SAS, no deploy body change and no replace trigger.
 run "an_unchanged_package_plans_no_change" {
   command = plan
-
   assert {
     condition = (
-      output.package_sha256 == run.sas_is_minted_by_list_service_sas.package_sha256 &&
-      output.package_blob_name == run.sas_is_minted_by_list_service_sas.package_blob_name &&
-      local.package_uri == run.sas_is_minted_by_list_service_sas.package_uri
+      output.package_sha256 == run.delegation_is_the_default.package_sha256 &&
+      output.package_blob_name == run.delegation_is_the_default.package_blob_name &&
+      output.package_uri == run.delegation_is_the_default.package_uri &&
+      azapi_resource_action.deploy.sensitive_body_version["properties.packageUri"] == output.package_blob_name
     )
-    error_message = "An unchanged package should plan the same blob, the same SAS and the same packageUri."
+    error_message = "An unchanged package should keep its location and deployment version."
   }
 }
 
-# A content change is a new blob name and a new SAS body. Against Azure the new name forces a new
-# blob (and so a new url), and azapi marks the action's output unknown whenever its body changes, so
-# the token is minted again and the packageUri and its replace trigger change with it. The mock
-# updates in place and keeps both, so this run checks the parts the module owns: the new package
-# lands under a new name, the SAS is asked for that blob, and the deploy and trigger still read the
-# composed packageUri.
 run "a_content_change_redeploys" {
   command = apply
 
@@ -355,8 +341,8 @@ run "a_content_change_redeploys" {
 
   assert {
     condition = (
-      output.package_sha256 != run.sas_is_minted_by_list_service_sas.package_sha256 &&
-      output.package_blob_name != run.sas_is_minted_by_list_service_sas.package_blob_name &&
+      output.package_sha256 != run.delegation_is_the_default.package_sha256 &&
+      output.package_blob_name != run.delegation_is_the_default.package_blob_name &&
       azurerm_storage_blob.package[0].name == output.package_blob_name
     )
     error_message = "A content change should be uploaded as a new blob."
@@ -364,24 +350,55 @@ run "a_content_change_redeploys" {
 
   assert {
     condition = (
-      azapi_resource_action.package_sas[0].body.canonicalizedResource == "/blob/stldouksprd001/deployments/${output.package_blob_name}" &&
-      azapi_resource_action.package_sas[0].body.signedStart == time_static.sas[0].rfc3339
+      azapi_resource_action.deploy.sensitive_body_version["properties.packageUri"] == output.package_blob_name &&
+      terraform_data.package_version.output.package_location == output.package_uri
     )
-    error_message = "A content change should change the SAS request to the new blob, so a new SAS is minted."
-  }
-
-  assert {
-    condition = (
-      terraform_data.package_version.output == local.package_uri &&
-      azapi_resource_action.deploy.body.properties.packageUri == local.package_uri
-    )
-    error_message = "The deployment and its replace trigger should carry the packageUri built from the new blob."
+    error_message = "A new zip should change the version of the write-only package URI."
   }
 }
 
-# A package account with shared key access off can never honour the service SAS.
+run "service_sas_uses_the_storage_provider" {
+  command = apply
+  variables {
+    package_storage = merge(var.package_storage, { sas_type = "service" })
+  }
+  assert {
+    condition = (
+      !local.user_delegation_sas && local.service_sas &&
+      local.service_sas_request.canonicalizedResource == "/blob/stldouksprd001/deployments/${output.package_blob_name}" &&
+      local.service_sas_request.signedResource == "b" &&
+      local.service_sas_request.signedPermission == "r" &&
+      local.service_sas_request.signedProtocol == "https" &&
+      length(data.azapi_resource.package_account) == 1 &&
+      azapi_resource_action.deploy.body == null &&
+      azapi_resource_action.deploy.sensitive_body_version["properties.packageUri"] == output.package_blob_name &&
+      terraform_data.package_version.output.package_location == azurerm_storage_blob.package[0].url
+    )
+    error_message = "Service signing should check shared key access and version the blob without storing its SAS."
+  }
+}
+
+run "delegation_is_limited_to_seven_days" {
+  command = plan
+  variables {
+    package_storage = merge(var.package_storage, { sas_expiry_hours = 169 })
+  }
+  expect_failures = [var.package_storage]
+}
+
+run "rejects_an_unknown_sas_type" {
+  command = plan
+  variables {
+    package_storage = merge(var.package_storage, { sas_type = "account" })
+  }
+  expect_failures = [var.package_storage]
+}
+
 run "a_package_account_without_shared_keys_is_rejected" {
   command = plan
+  variables {
+    package_storage = merge(var.package_storage, { sas_type = "service" })
+  }
 
   override_data {
     target = data.azapi_resource.package_account[0]
@@ -390,7 +407,13 @@ run "a_package_account_without_shared_keys_is_rejected" {
     }
   }
 
-  expect_failures = [azapi_resource_action.package_sas]
+  expect_failures = [azapi_resource_action.deploy]
+}
+
+run "rejects_a_failed_delegation_command" {
+  command         = plan
+  providers       = { local = local.failed, azapi = azapi, azurerm = azurerm }
+  expect_failures = [ephemeral.local_command.package_sas]
 }
 
 # A package_uri staged by the caller builds nothing and reads no storage.
@@ -404,7 +427,7 @@ run "a_staged_package_uri_mints_nothing" {
 
   assert {
     condition = (
-      length(azapi_resource_action.package_sas) == 0 &&
+      !local.user_delegation_sas && !local.service_sas &&
       length(data.azapi_resource.package_account) == 0 &&
       azapi_resource_action.deploy.body.properties.packageUri == "https://packages.example.com/logic-app-standard.zip"
     )

@@ -32,7 +32,7 @@ check "stateless_workflows_are_deliberate" {
 check "sas_window_is_short" {
   assert {
     condition     = var.package_storage == null || try(var.package_storage.sas_expiry_hours, 2) <= 24
-    error_message = "the package SAS lives longer than a day. It only has to outlive the apply; a long-lived read SAS on a container is a standing credential in your state file."
+    error_message = "The package SAS lasts longer than a day. Limit its lifetime to the time the app needs to fetch the blob."
   }
 }
 

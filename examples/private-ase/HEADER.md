@@ -373,7 +373,9 @@ not the package.
   runs, so with `allow_runner_ip = true` (the default) the package account admits the runner's
   egress IP: firewall default Deny, no trusted-service bypass, and a perimeter inbound rule for that
   one address. The same rule lets the runner query the workspace for the proof below.
-- **No network path needed:** minting the package SAS and starting ZipDeploy are ARM calls.
+- **Package signing.** Sign in to Azure CLI as the Terraform identity. The runner uses the blob
+  endpoint for both upload and user delegation. Shared key access stays off. Starting ZipDeploy
+  uses ARM and needs no direct runner access to the app.
 
 For a runner inside the VNet (or a peered one), set `allow_runner_ip = false` and pass its subnet
 in `runner_address_prefixes`. The package account's public endpoint is then off, the perimeter has
@@ -599,9 +601,8 @@ Not checked: that Application Insights telemetry follows the private link scope 
    - Only the perimeter had diagnostic settings. Every resource with logs or metrics now sends
      them to the workspace.
    - Shared key access was on in all three storage accounts. The storage-account module turns it
-     off by default from 5.2.0. The runtime accounts still need a key (azurerm's Logic App
-     Standard resource takes host storage only by key or Key Vault connection string), and the
-     package account still needs one (the package SAS is a service SAS). Both are open.
+     off by default from 5.2.0. The package now uses a user delegation SAS. Runtime storage
+     still needs a key with the AzureRM host.
    - There is no Key Vault. Open.
 
    None of these fixes has been through a live run yet. An independent review against Microsoft's

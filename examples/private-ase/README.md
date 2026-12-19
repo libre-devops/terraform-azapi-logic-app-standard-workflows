@@ -373,7 +373,9 @@ not the package.
   runs, so with `allow_runner_ip = true` (the default) the package account admits the runner's
   egress IP: firewall default Deny, no trusted-service bypass, and a perimeter inbound rule for that
   one address. The same rule lets the runner query the workspace for the proof below.
-- **No network path needed:** minting the package SAS and starting ZipDeploy are ARM calls.
+- **Package signing.** Sign in to Azure CLI as the Terraform identity. The runner uses the blob
+  endpoint for both upload and user delegation. Shared key access stays off. Starting ZipDeploy
+  uses ARM and needs no direct runner access to the app.
 
 For a runner inside the VNet (or a peered one), set `allow_runner_ip = false` and pass its subnet
 in `runner_address_prefixes`. The package account's public endpoint is then off, the perimeter has
@@ -599,9 +601,8 @@ Not checked: that Application Insights telemetry follows the private link scope 
    - Only the perimeter had diagnostic settings. Every resource with logs or metrics now sends
      them to the workspace.
    - Shared key access was on in all three storage accounts. The storage-account module turns it
-     off by default from 5.2.0. The runtime accounts still need a key (azurerm's Logic App
-     Standard resource takes host storage only by key or Key Vault connection string), and the
-     package account still needs one (the package SAS is a service SAS). Both are open.
+     off by default from 5.2.0. The package now uses a user delegation SAS. Runtime storage
+     still needs a key with the AzureRM host.
    - There is no Key Vault. Open.
 
    None of these fixes has been through a live run yet. An independent review against Microsoft's
@@ -1275,14 +1276,13 @@ module "ase_dns_records" {
   }
 }
 
-# The deployment package account, kept apart from the runtime accounts. Shared keys stay on
-# because the package SAS is a service SAS, signed with the account key. The firewall denies by
+# The deployment package uses a user delegation SAS. The firewall denies by
 # default with no trusted-service bypass: the ASE apps fetch the package through the blob private
 # endpoint below, and the only public address let in is the runner's, for the upload. With
 # allow_runner_ip = false (a runner inside the VNet) the public endpoint is off altogether.
 module "package_storage" {
   source  = "libre-devops/storage-account/azurerm"
-  version = "~> 5.1"
+  version = "~> 5.2"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -1290,7 +1290,6 @@ module "package_storage" {
 
   storage_accounts = {
     (local.sa_name) = {
-      shared_access_key_enabled     = true
       public_network_access_enabled = var.allow_runner_ip
 
       network_rules = {
@@ -1817,7 +1816,7 @@ module "automation_rule" {
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.17.0, < 2.0.0 |
-| <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) | >= 2.5.0, < 3.0.0 |
+| <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) | >= 2.11.0, < 3.0.0 |
 | <a name="requirement_azuread"></a> [azuread](#requirement\_azuread) | >= 3.0.0, < 4.0.0 |
 | <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 | <a name="requirement_time"></a> [time](#requirement\_time) | >= 0.11.0, < 1.0.0 |
@@ -1854,7 +1853,7 @@ module "automation_rule" {
 | <a name="module_nsg_pep_runner_rules"></a> [nsg\_pep\_runner\_rules](#module\_nsg\_pep\_runner\_rules) | libre-devops/nsg-rules/azurerm | ~> 5.1 |
 | <a name="module_nsp"></a> [nsp](#module\_nsp) | libre-devops/network-security-perimeter/azurerm | ~> 5.0 |
 | <a name="module_package_private_endpoint"></a> [package\_private\_endpoint](#module\_package\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
-| <a name="module_package_storage"></a> [package\_storage](#module\_package\_storage) | libre-devops/storage-account/azurerm | ~> 5.1 |
+| <a name="module_package_storage"></a> [package\_storage](#module\_package\_storage) | libre-devops/storage-account/azurerm | ~> 5.2 |
 | <a name="module_package_writer"></a> [package\_writer](#module\_package\_writer) | libre-devops/role-assignment/azurerm | ~> 5.0 |
 | <a name="module_peer_caller_role"></a> [peer\_caller\_role](#module\_peer\_caller\_role) | libre-devops/role-assignment/azurerm | ~> 5.1 |
 | <a name="module_private_dns_zone"></a> [private\_dns\_zone](#module\_private\_dns\_zone) | libre-devops/private-dns-zone/azurerm | ~> 5.2 |

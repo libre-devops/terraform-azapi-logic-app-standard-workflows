@@ -629,14 +629,13 @@ module "ase_dns_records" {
   }
 }
 
-# The deployment package account, kept apart from the runtime accounts. Shared keys stay on
-# because the package SAS is a service SAS, signed with the account key. The firewall denies by
+# The deployment package uses a user delegation SAS. The firewall denies by
 # default with no trusted-service bypass: the ASE apps fetch the package through the blob private
 # endpoint below, and the only public address let in is the runner's, for the upload. With
 # allow_runner_ip = false (a runner inside the VNet) the public endpoint is off altogether.
 module "package_storage" {
   source  = "libre-devops/storage-account/azurerm"
-  version = "~> 5.1"
+  version = "~> 5.2"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -644,7 +643,6 @@ module "package_storage" {
 
   storage_accounts = {
     (local.sa_name) = {
-      shared_access_key_enabled     = true
       public_network_access_enabled = var.allow_runner_ip
 
       network_rules = {
