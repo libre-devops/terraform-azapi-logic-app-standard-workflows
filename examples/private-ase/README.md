@@ -336,7 +336,7 @@ Sources:
 | RBAC vault with private DNS at `privatelink.vaultcore.azure.net` | `libre-devops/keyvault/azurerm` |
 | VNet flow log to its own storage account | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
-| DCE (public access off, system-assigned identity) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
+| DCE (public access off; ARM takes no identity on an endpoint) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
 | Diagnostic settings into the workspace for the perimeter, the vault, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
@@ -1211,8 +1211,14 @@ module "application_insights" {
 
 # The data collection endpoint the workflows post to, with its public endpoint off, and the
 # logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
-# the DCR, hence the depends_on. The azapi module, because azurerm has no identity for an
-# endpoint, and the perimeter needs one.
+# the DCR, hence the depends_on.
+#
+# The endpoint has no managed identity, because ARM takes none on
+# Microsoft.Insights/dataCollectionEndpoints: a request with one is refused with
+# CannotSetResourceIdentity, "The supported types are 'None'", on every API version up to
+# 2024-03-11 (found in run 4 and repeated with az deployment group validate, which creates
+# nothing). The perimeter association does not need one: the endpoint is the target of the apps'
+# calls, and runs 1 and 3 ingested through it with no identity.
 module "data_collection" {
   source  = "libre-devops/data-collection/azapi"
   version = "~> 5.0"
@@ -1225,6 +1231,9 @@ module "data_collection" {
     (local.dce_name) = {
       description                   = "Logs ingestion for the private ASE proof, reached only through the private link scope."
       public_network_access_enabled = false
+
+      # Explicit, because the module's 5.0.0 default is SystemAssigned, which fails the create.
+      identity = { type = "None" }
     }
   }
 
