@@ -860,10 +860,12 @@ module "package_private_endpoint" {
 # the workspace, and it creates its own data collection endpoint and rule (NWTA-*) in the
 # workspace's resource group, outside this configuration. Add a traffic_analytics block to the
 # flow log where the workspace sits outside any perimeter.
-data "azurerm_network_watcher" "this" {
-  name                = "NetworkWatcher_${local.location}"
-  resource_group_name = "NetworkWatcherRG"
-  depends_on          = [module.network]
+#
+# The watcher's id is written out, not read. Azure creates NetworkWatcher_<region> in
+# NetworkWatcherRG with the first virtual network in a region, and a data source that waits for
+# the network is read again whenever the network changes, which replaces the flow log.
+locals {
+  network_watcher_id = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/NetworkWatcherRG/providers/Microsoft.Network/networkWatchers/NetworkWatcher_${local.location}"
 }
 
 module "flow_log_storage" {
@@ -887,7 +889,7 @@ module "flow_log_storage" {
 module "flow_logs" {
   source = "git::https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs.git?ref=2ccbf83dbf431f3efb2e38f0e16465afeb14be16"
 
-  network_watcher_id = data.azurerm_network_watcher.this.id
+  network_watcher_id = local.network_watcher_id
   location           = local.location
   tags               = module.tags.tags
 
