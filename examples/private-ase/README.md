@@ -327,7 +327,8 @@ Sources:
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
 | DCE (public access off) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
-| Network security perimeter and its access logs | `libre-devops/network-security-perimeter/azurerm`, `libre-devops/diagnostic-settings/azurerm` |
+| Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
+| Diagnostic settings into the workspace for the perimeter, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
 | Role grants (package writer, DCR publishers, the peer caller); external mode: Responder for app 1, Automation Contributor for Sentinel | `libre-devops/role-assignment/azurerm` |
 | External mode: Sentinel onboarding | `libre-devops/sentinel/azurerm` |
 | External mode: Sentinel health monitoring (`SentinelHealth`) | `libre-devops/diagnostic-settings/azurerm` |
@@ -1336,20 +1337,94 @@ module "nsp" {
   }
 }
 
-# The perimeter's access logs into the same workspace (table NSPAccessLogs), so the proof can show
-# denied public attempts next to the rows the apps wrote. Microsoft samples these every 30 minutes.
-module "nsp_diagnostics" {
+# Diagnostic settings for every resource here that has resource logs or platform metrics, into the
+# same workspace. Categories were read from Azure for each resource type in the third live run
+# (19 Dec 2026). The perimeter's access logs land in NSPAccessLogs, so the proof can show denied
+# public attempts next to the rows the apps wrote (Microsoft samples these every 30 minutes).
+# Storage accounts expose Capacity and Transaction, not AllMetrics, and keep their resource logs on
+# each service (blob, queue, table, file), so those are listed by name. Left out on purpose:
+# Application Insights, which is workspace-based and already writes to this workspace; and the
+# private endpoints, their network interfaces and the private DNS zones, which only expose
+# metrics. Diagnostic data reaches the workspace over Microsoft's own channel, which the private
+# link scope's PrivateOnly ingestion does not govern.
+locals {
+  storage_diagnostic_services = {
+    blob  = ["Capacity", "Transaction"]
+    queue = ["Capacity", "Transaction"]
+    table = ["Capacity", "Transaction"]
+    file  = ["Capacity", "SLI", "Transaction"]
+  }
+
+  # Each app's runtime account uses all four services; the package account only holds blobs.
+  storage_diagnostic_targets = merge(
+    { for app in [local.logic_app_1, local.logic_app_2] : app => {
+      id       = module.logic_app_standard.storage_account_ids[app]
+      services = keys(local.storage_diagnostic_services)
+    } },
+    { (local.sa_name) = { id = module.package_storage.ids[local.sa_name], services = ["blob"] } },
+  )
+
+  storage_diagnostic_settings = merge(
+    { for k, t in local.storage_diagnostic_targets : "st-${k}" => {
+      name               = "diag-${k}"
+      target_resource_id = t.id
+      enable_all_logs    = false
+      enable_all_metrics = false
+      enabled_metrics    = [{ category = "Capacity" }, { category = "Transaction" }]
+    } },
+    merge([for k, t in local.storage_diagnostic_targets : { for svc in t.services : "st-${k}-${svc}" => {
+      name               = "diag-${svc}"
+      target_resource_id = "${t.id}/${svc}Services/default"
+      enable_all_logs    = false
+      enabled_logs       = [for c in ["StorageRead", "StorageWrite", "StorageDelete"] : { category = c }]
+      enable_all_metrics = false
+      enabled_metrics    = [for m in local.storage_diagnostic_services[svc] : { category = m }]
+    } }]...),
+  )
+}
+
+module "diagnostics" {
   source  = "libre-devops/diagnostic-settings/azurerm"
   version = "~> 5.1"
 
   log_analytics_workspace_id = module.log_analytics.workspace_ids[local.law_name]
 
-  diagnostic_settings = {
+  diagnostic_settings = merge(local.storage_diagnostic_settings, {
     "nsp" = {
       target_resource_id = module.nsp.ids[local.nsp_name]
       enable_all_metrics = false
     }
-  }
+    "ase" = {
+      target_resource_id = module.app_service_environment.ids[local.ase_name]
+    }
+    "plan" = {
+      target_resource_id = module.logic_app_standard.service_plan_ids[local.plan_name]
+      enable_all_logs    = false
+    }
+    "app-1" = {
+      target_resource_id = module.logic_app_standard.logic_app_ids[local.logic_app_1]
+    }
+    "app-2" = {
+      target_resource_id = module.logic_app_standard.logic_app_ids[local.logic_app_2]
+    }
+    "workspace" = {
+      target_resource_id = module.log_analytics.workspace_ids[local.law_name]
+    }
+    "dcr" = {
+      target_resource_id = module.data_collection.data_collection_rule_ids[local.dcr_name]
+    }
+    "vnet" = {
+      target_resource_id = module.network.vnet_id
+    }
+    "nsg-ase" = {
+      target_resource_id = module.nsg_ase.id
+      enable_all_metrics = false
+    }
+    "nsg-pep" = {
+      target_resource_id = module.nsg_pep.id
+      enable_all_metrics = false
+    }
+  })
 }
 
 # The provider sets storage_use_azuread, so the package upload is an Entra data-plane write and
@@ -1669,6 +1744,7 @@ module "automation_rule" {
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
 | <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
 | <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azurerm | ~> 5.0 |
+| <a name="module_diagnostics"></a> [diagnostics](#module\_diagnostics) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
 | <a name="module_log_analytics"></a> [log\_analytics](#module\_log\_analytics) | libre-devops/log-analytics-workspace/azurerm | ~> 5.1 |
 | <a name="module_logic_app_1_workflows"></a> [logic\_app\_1\_workflows](#module\_logic\_app\_1\_workflows) | ../../ | n/a |
 | <a name="module_logic_app_2_workflows"></a> [logic\_app\_2\_workflows](#module\_logic\_app\_2\_workflows) | ../../ | n/a |
@@ -1680,7 +1756,6 @@ module "automation_rule" {
 | <a name="module_nsg_pep"></a> [nsg\_pep](#module\_nsg\_pep) | libre-devops/nsg/azurerm | ~> 5.1 |
 | <a name="module_nsg_pep_runner_rules"></a> [nsg\_pep\_runner\_rules](#module\_nsg\_pep\_runner\_rules) | libre-devops/nsg-rules/azurerm | ~> 5.1 |
 | <a name="module_nsp"></a> [nsp](#module\_nsp) | libre-devops/network-security-perimeter/azurerm | ~> 5.0 |
-| <a name="module_nsp_diagnostics"></a> [nsp\_diagnostics](#module\_nsp\_diagnostics) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
 | <a name="module_package_private_endpoint"></a> [package\_private\_endpoint](#module\_package\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_package_storage"></a> [package\_storage](#module\_package\_storage) | libre-devops/storage-account/azurerm | ~> 5.1 |
 | <a name="module_package_writer"></a> [package\_writer](#module\_package\_writer) | libre-devops/role-assignment/azurerm | ~> 5.0 |

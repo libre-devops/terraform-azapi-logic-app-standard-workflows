@@ -327,7 +327,8 @@ Sources:
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
 | DCE (public access off) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
-| Network security perimeter and its access logs | `libre-devops/network-security-perimeter/azurerm`, `libre-devops/diagnostic-settings/azurerm` |
+| Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
+| Diagnostic settings into the workspace for the perimeter, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
 | Role grants (package writer, DCR publishers, the peer caller); external mode: Responder for app 1, Automation Contributor for Sentinel | `libre-devops/role-assignment/azurerm` |
 | External mode: Sentinel onboarding | `libre-devops/sentinel/azurerm` |
 | External mode: Sentinel health monitoring (`SentinelHealth`) | `libre-devops/diagnostic-settings/azurerm` |

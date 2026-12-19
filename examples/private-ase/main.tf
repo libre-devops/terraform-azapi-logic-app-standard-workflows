@@ -756,20 +756,94 @@ module "nsp" {
   }
 }
 
-# The perimeter's access logs into the same workspace (table NSPAccessLogs), so the proof can show
-# denied public attempts next to the rows the apps wrote. Microsoft samples these every 30 minutes.
-module "nsp_diagnostics" {
+# Diagnostic settings for every resource here that has resource logs or platform metrics, into the
+# same workspace. Categories were read from Azure for each resource type in the third live run
+# (19 Dec 2026). The perimeter's access logs land in NSPAccessLogs, so the proof can show denied
+# public attempts next to the rows the apps wrote (Microsoft samples these every 30 minutes).
+# Storage accounts expose Capacity and Transaction, not AllMetrics, and keep their resource logs on
+# each service (blob, queue, table, file), so those are listed by name. Left out on purpose:
+# Application Insights, which is workspace-based and already writes to this workspace; and the
+# private endpoints, their network interfaces and the private DNS zones, which only expose
+# metrics. Diagnostic data reaches the workspace over Microsoft's own channel, which the private
+# link scope's PrivateOnly ingestion does not govern.
+locals {
+  storage_diagnostic_services = {
+    blob  = ["Capacity", "Transaction"]
+    queue = ["Capacity", "Transaction"]
+    table = ["Capacity", "Transaction"]
+    file  = ["Capacity", "SLI", "Transaction"]
+  }
+
+  # Each app's runtime account uses all four services; the package account only holds blobs.
+  storage_diagnostic_targets = merge(
+    { for app in [local.logic_app_1, local.logic_app_2] : app => {
+      id       = module.logic_app_standard.storage_account_ids[app]
+      services = keys(local.storage_diagnostic_services)
+    } },
+    { (local.sa_name) = { id = module.package_storage.ids[local.sa_name], services = ["blob"] } },
+  )
+
+  storage_diagnostic_settings = merge(
+    { for k, t in local.storage_diagnostic_targets : "st-${k}" => {
+      name               = "diag-${k}"
+      target_resource_id = t.id
+      enable_all_logs    = false
+      enable_all_metrics = false
+      enabled_metrics    = [{ category = "Capacity" }, { category = "Transaction" }]
+    } },
+    merge([for k, t in local.storage_diagnostic_targets : { for svc in t.services : "st-${k}-${svc}" => {
+      name               = "diag-${svc}"
+      target_resource_id = "${t.id}/${svc}Services/default"
+      enable_all_logs    = false
+      enabled_logs       = [for c in ["StorageRead", "StorageWrite", "StorageDelete"] : { category = c }]
+      enable_all_metrics = false
+      enabled_metrics    = [for m in local.storage_diagnostic_services[svc] : { category = m }]
+    } }]...),
+  )
+}
+
+module "diagnostics" {
   source  = "libre-devops/diagnostic-settings/azurerm"
   version = "~> 5.1"
 
   log_analytics_workspace_id = module.log_analytics.workspace_ids[local.law_name]
 
-  diagnostic_settings = {
+  diagnostic_settings = merge(local.storage_diagnostic_settings, {
     "nsp" = {
       target_resource_id = module.nsp.ids[local.nsp_name]
       enable_all_metrics = false
     }
-  }
+    "ase" = {
+      target_resource_id = module.app_service_environment.ids[local.ase_name]
+    }
+    "plan" = {
+      target_resource_id = module.logic_app_standard.service_plan_ids[local.plan_name]
+      enable_all_logs    = false
+    }
+    "app-1" = {
+      target_resource_id = module.logic_app_standard.logic_app_ids[local.logic_app_1]
+    }
+    "app-2" = {
+      target_resource_id = module.logic_app_standard.logic_app_ids[local.logic_app_2]
+    }
+    "workspace" = {
+      target_resource_id = module.log_analytics.workspace_ids[local.law_name]
+    }
+    "dcr" = {
+      target_resource_id = module.data_collection.data_collection_rule_ids[local.dcr_name]
+    }
+    "vnet" = {
+      target_resource_id = module.network.vnet_id
+    }
+    "nsg-ase" = {
+      target_resource_id = module.nsg_ase.id
+      enable_all_metrics = false
+    }
+    "nsg-pep" = {
+      target_resource_id = module.nsg_pep.id
+      enable_all_metrics = false
+    }
+  })
 }
 
 # The provider sets storage_use_azuread, so the package upload is an Entra data-plane write and
