@@ -13,6 +13,6 @@ misconfigurations:
       the ASE apps fetch the package through the account's blob private endpoint, whatever runs
       Terraform writes it from the one allow-listed IP (or through the private endpoint from
       inside the VNet) and requests a user delegation key on that path. The account sits in a
-      network security perimeter in Enforced mode, where Microsoft documents that trusted-service
-      exceptions are not honoured at all. Scoped to downloaded module paths only, so it can never
-      mask a finding in this example's own code.
+      network security perimeter in Enforced mode, where trusted-service exceptions are not
+      honoured at all. Scoped to downloaded module paths only, so it can never mask a finding in
+      this example's own code.

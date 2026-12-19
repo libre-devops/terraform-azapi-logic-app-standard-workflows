@@ -81,9 +81,9 @@ variable "managed_api_connections" {
     reference. Standard is not Consumption here, and the differences bite:
 
       - Standard uses V2 connections, and every one needs an access policy granting the app's
-        identity access; Microsoft documents access policies for Standard (V2) connections only.
-        This module does not create those policies: they belong with the connection, not with
-        the content (libre-devops/api-connection/azapi 5.1.0 creates them, and its
+        identity access; access policies exist for Standard (V2) connections only. This module
+        does not create those policies: they belong with the connection, not with the content
+        (libre-devops/api-connection/azapi 5.1.0 creates them, and its
         standard_managed_api_connections output feeds this variable directly).
       - The authentication block must be the AZURE format, not the Visual Studio Code format.
         managed_identity_auth writes {"type": "ManagedServiceIdentity"}, which is what Azure

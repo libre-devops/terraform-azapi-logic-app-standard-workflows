@@ -294,8 +294,8 @@ playbook on an internal ASE cannot be triggered; for Standard workflows with pri
 Sentinel requires an access restriction policy.
 
 In this example Sentinel reaches the playbook on the external ASE's public address: the ASE subnet's
-NSG admits 443 from the `AzureSentinel` service tag, and app 1 allows that tag alone with the rule
-Microsoft documents (`SentinelAccess`, Allow, priority 1). The automation rule runs the playbook as
+NSG admits 443 from the `AzureSentinel` service tag, and app 1 allows that tag alone with one access
+restriction rule (`SentinelAccess`, Allow, priority 1). The automation rule runs the playbook as
 Sentinel's service principal (Azure Security Insights), which holds Microsoft Sentinel Automation
 Contributor on the resource group; that role carries the trigger read and `listCallbackUrl` actions
 on Standard workflows.
@@ -844,7 +844,7 @@ module "network" {
   address_space = [local.address_space]
 
   subnets = {
-    # The ASE's own subnet: delegated, nothing else in it, /24 as Microsoft recommends. Private (no
+    # The ASE's own subnet: delegated, nothing else in it, the recommended /24. Private (no
     # default outbound access) by the network module's default; that setting does not
     # apply to a subnet delegated to a PaaS service, so the ASE keeps its own outbound addresses.
     (local.snet_ase) = {
@@ -866,8 +866,8 @@ module "network" {
 # deny_other_outbound denies all other outbound traffic. NSGs allow response traffic.
 #
 # ASE subnet: app traffic on 80 and 443 from the VNet (which covers app-to-app calls through the
-# internal load balancer), and the Azure Load Balancer health probe on 80, which Microsoft lists
-# as the one rule an ASE v3 needs to stay operational. An ASE v3 has no management inbound.
+# internal load balancer), and the Azure Load Balancer health probe on 80, the one rule an ASE v3
+# needs to stay operational. An ASE v3 has no management inbound.
 #
 # External mode adds HTTPS from the AzureSentinel service tag, so the apps' own access restrictions
 # (AzureSentinel only, below) are the second layer, not the only one.

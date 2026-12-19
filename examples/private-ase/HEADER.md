@@ -294,8 +294,8 @@ playbook on an internal ASE cannot be triggered; for Standard workflows with pri
 Sentinel requires an access restriction policy.
 
 In this example Sentinel reaches the playbook on the external ASE's public address: the ASE subnet's
-NSG admits 443 from the `AzureSentinel` service tag, and app 1 allows that tag alone with the rule
-Microsoft documents (`SentinelAccess`, Allow, priority 1). The automation rule runs the playbook as
+NSG admits 443 from the `AzureSentinel` service tag, and app 1 allows that tag alone with one access
+restriction rule (`SentinelAccess`, Allow, priority 1). The automation rule runs the playbook as
 Sentinel's service principal (Azure Security Insights), which holds Microsoft Sentinel Automation
 Contributor on the resource group; that role carries the trigger read and `listCallbackUrl` actions
 on Standard workflows.

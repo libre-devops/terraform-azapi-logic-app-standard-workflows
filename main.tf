@@ -280,7 +280,7 @@ locals {
 # deployment record, but ARM has no GET route for sites/extensions/ZipDeploy (404 "No route
 # registered"). azapi_resource reads every resource back after creating it, so up to 5.0.x the
 # deploy landed in seconds and Terraform then retried that 404 until its 30 minute timeout. An
-# action polls the Location and never reads back. Observed live on 18 December 2026.
+# action polls the Location and never reads back.
 #
 # When the module builds the package, the packageUri (blob URL plus SAS) goes in sensitive_body, a
 # write-only argument: it is sent with the request and never stored. sensitive_body_version decides

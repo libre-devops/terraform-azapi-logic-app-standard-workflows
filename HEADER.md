@@ -240,8 +240,8 @@ Standard deployment failure, so `managed_identity_auth` (default `true`) writes 
 you.
 
 Standard uses **V2** connections, which **require** an access policy granting the app's identity
-access; Microsoft documents access policies for Standard (V2) connections only. This module does
-not create those policies: they belong with the connection, not with the content.
+access; access policies exist for Standard (V2) connections only. This module does not create those
+policies: they belong with the connection, not with the content.
 [`libre-devops/api-connection/azapi`](https://registry.terraform.io/modules/libre-devops/api-connection/azapi)
 5.1 or later creates V2 connections and their policies, and its `standard_managed_api_connections`
 output can be passed to `managed_api_connections` as it is.
@@ -327,8 +327,8 @@ key authentication, Stateless workflows, long signature lifetimes and packages o
   action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
 - **`managed_api_connections` gains three optional fields.** `identity_id`, `target_audience` and
   `target_identity_id` write the user-assigned identity and the `connectionProperties` block
-  Microsoft documents (see [Two authentication blocks](#two-authentication-blocks)). Entries that
-  set none of them write exactly the 5.0.x `connections.json`, so the package does not change.
+  (see [Two authentication blocks](#two-authentication-blocks)). Entries that set none of them
+  write exactly the 5.0.x `connections.json`, so the package does not change.
 
 ## Upgrading from 1.x
 
@@ -348,9 +348,10 @@ registers none by default, and the host module moves to `~> 5.0` alongside.
   Environment v3 with private runtime storage, a private package fetch, private ingestion behind an
   Azure Monitor private link scope, an app-to-app call over the ASE's internal load balancer, NSGs
   and a network security perimeter. `ase_mode = "external"` builds a Microsoft Sentinel playbook on
-  an external ASE instead. Not in the self-test: an ASE bills from its first hour. Its README draws
-  both modes, the apply order and the controls, from
-  [`docs/diagrams/private-ase.drawio`](./docs/diagrams/private-ase.drawio).
+  an external ASE instead, and `monitor_private_link = false` builds either mode without the Azure
+  Monitor private link scope, for networks that share their private DNS. Not in the self-test: an
+  ASE bills from its first hour. Its README draws both modes, the apply order, the controls and the
+  network boundary, from [`docs/diagrams/private-ase.drawio`](./docs/diagrams/private-ase.drawio).
 
 ## Developing
 
@@ -384,7 +385,7 @@ below so the reason is auditable.
 |----------|----------|---------|---------------|
 | `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised inside the host module, a dependency this module composes with and does not own (Trivy follows registry module sources). The host module documents its own waiver for the same id: a Logic App Standard reaches its runtime storage from platform ranges unless `private_storage` supplies private endpoints. Scoped to downloaded module paths only. |
 | `AVD-AZU-0012` | the `minimal` example's deployment-package account (`libre-devops/storage-account/azurerm`) | Storage account network rules default action should be Deny | The account sets `network_rules.default_action = "Allow"` on purpose: a hosted runner writes the package blob, and the `AzureServices` bypass covers the platform fetching it, not the runner writing it. The locked-down options (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet) are under Private networking. Scoped to `examples/` only. |
-| `AVD-AZU-0010` | the `private-ase` example's deployment-package account (`libre-devops/storage-account/azurerm`) | Storage account network rules should allow the trusted Microsoft services bypass | The example sets `bypass = ["None"]` on purpose: nothing relies on a trusted-service exception. The ASE apps fetch the package through the account's blob private endpoint, the runner writes it from the one allow-listed IP (or from inside the VNet), and `listServiceSas` is a management-plane call. The account also sits in a network security perimeter in Enforced mode, where Microsoft documents that trusted-service exceptions are not honoured. Scoped to downloaded module paths only. |
+| `AVD-AZU-0010` | the `private-ase` example's deployment-package account (`libre-devops/storage-account/azurerm`) | Storage account network rules should allow the trusted Microsoft services bypass | The example sets `bypass = ["None"]` on purpose: nothing relies on a trusted-service exception. The ASE apps fetch the package through the account's blob private endpoint, the runner writes it from the one allow-listed IP (or from inside the VNet), and `listServiceSas` is a management-plane call. The account also sits in a network security perimeter in Enforced mode, where trusted-service exceptions are not honoured. Scoped to downloaded module paths only. |
 
 ## Reference
 
