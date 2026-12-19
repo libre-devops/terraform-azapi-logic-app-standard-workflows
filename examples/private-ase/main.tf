@@ -386,10 +386,10 @@ module "application_insights" {
 
 # The data collection endpoint the workflows post to, with its public endpoint off, and the
 # logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
-# the DCR, hence the depends_on.
+# the DCR, hence the depends_on. The azapi module, because azurerm has no identity for an
+# endpoint, and the perimeter needs one. It is pinned by git tag until it is on the Registry.
 module "data_collection" {
-  source  = "libre-devops/data-collection/azurerm"
-  version = "~> 5.0"
+  source = "git::https://github.com/libre-devops/terraform-azapi-data-collection.git?ref=5.0.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location

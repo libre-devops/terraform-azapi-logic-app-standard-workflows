@@ -325,7 +325,7 @@ Sources:
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint; external mode: one `sites` endpoint for app 1 | `libre-devops/private-endpoint/azurerm` |
 | Package account with its `deployments` container | `libre-devops/storage-account/azurerm` |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
-| DCE (public access off) and logs ingestion DCR | `libre-devops/data-collection/azurerm` |
+| DCE (public access off, system-assigned identity) and logs ingestion DCR | [`terraform-azapi-data-collection`](https://github.com/libre-devops/terraform-azapi-data-collection) 5.0.0, by git tag |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
 | Network security perimeter | `libre-devops/network-security-perimeter/azurerm` |
 | Diagnostic settings into the workspace for the perimeter, the ASE, the plan, both apps, the workspace, the DCR, the VNet, both NSGs, and each storage account and its services (Application Insights, private endpoints and private DNS zones are left out: see the comment in `main.tf`) | `libre-devops/diagnostic-settings/azurerm` |
@@ -967,10 +967,10 @@ module "application_insights" {
 
 # The data collection endpoint the workflows post to, with its public endpoint off, and the
 # logs ingestion DCR that maps the stream onto the custom table. The table has to exist before
-# the DCR, hence the depends_on.
+# the DCR, hence the depends_on. The azapi module, because azurerm has no identity for an
+# endpoint, and the perimeter needs one. It is pinned by git tag until it is on the Registry.
 module "data_collection" {
-  source  = "libre-devops/data-collection/azurerm"
-  version = "~> 5.0"
+  source = "git::https://github.com/libre-devops/terraform-azapi-data-collection.git?ref=5.0.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -1743,7 +1743,7 @@ module "automation_rule" {
 | <a name="module_application_insights"></a> [application\_insights](#module\_application\_insights) | libre-devops/application-insights/azurerm | ~> 5.1 |
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
 | <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
-| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | libre-devops/data-collection/azurerm | ~> 5.0 |
+| <a name="module_data_collection"></a> [data\_collection](#module\_data\_collection) | git::https://github.com/libre-devops/terraform-azapi-data-collection.git | 5.0.0 |
 | <a name="module_diagnostics"></a> [diagnostics](#module\_diagnostics) | libre-devops/diagnostic-settings/azurerm | ~> 5.1 |
 | <a name="module_log_analytics"></a> [log\_analytics](#module\_log\_analytics) | libre-devops/log-analytics-workspace/azurerm | ~> 5.1 |
 | <a name="module_logic_app_1_workflows"></a> [logic\_app\_1\_workflows](#module\_logic\_app\_1\_workflows) | ../../ | n/a |
