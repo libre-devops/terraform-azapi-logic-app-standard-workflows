@@ -863,15 +863,46 @@ module "package_writer" {
   }
 }
 
+# App 2's role on app 1: a custom role holding only the trigger callback URL action. The nearest
+# built-in role, Logic Apps Standard Operator, carries Microsoft.Web/sites/hostruntime/*, which is
+# every workflow's callback URL and run history on the app, plus start, stop and site write.
+# Creating a role definition needs Microsoft.Authorization/roleDefinitions/write on the resource
+# group (Owner; User Access Administrator is not enough). Role names are unique per tenant, so the
+# name carries the resource group's.
+locals {
+  peer_caller_role = "Logic App Standard callback URL reader (${local.rg_name})"
+}
+
+module "peer_caller_role" {
+  source  = "libre-devops/role-assignment/azurerm"
+  version = "~> 5.1"
+
+  role_definitions = {
+    (local.peer_caller_role) = {
+      scope       = module.rg.ids[local.rg_name]
+      description = "Lists a Logic App Standard workflow trigger's callback URL through ARM, and nothing else."
+      permissions = {
+        actions = ["Microsoft.Web/sites/hostruntime/webhooks/api/workflows/triggers/listCallbackUrl/action"]
+      }
+    }
+  }
+}
+
+# A new custom role takes a short while to become assignable (RBAC replication), so the assignment
+# below waits for it rather than failing the first apply.
+resource "time_sleep" "peer_caller_role" {
+  create_duration = "60s"
+
+  triggers = {
+    role_definition_id = module.peer_caller_role.role_definition_ids[local.peer_caller_role]
+  }
+}
+
 # What the apps' identities may do:
 #   - both post rows to the DCR (Monitoring Metrics Publisher on the DCR is the logs ingestion
 #     role);
-#   - app 2 asks ARM for app 1's trigger callback URL. Logic Apps Standard Operator is the
-#     narrowest built-in role with the listCallbackUrl action (through
-#     Microsoft.Web/sites/hostruntime/*), scoped to app 1 only. It also carries start, stop and
-#     site write on that one app; a custom role holding only
-#     Microsoft.Web/sites/hostruntime/webhooks/api/workflows/triggers/listCallbackUrl/action is
-#     tighter where custom roles are allowed.
+#   - app 2 asks ARM for app 1's trigger callback URL, with the custom role above, scoped to app 1
+#     only.
 module "app_roles" {
   source  = "libre-devops/role-assignment/azurerm"
   version = "~> 5.0"
@@ -889,7 +920,7 @@ module "app_roles" {
     "peer-caller" = {
       scope          = module.logic_app_standard.logic_app_ids[local.logic_app_1]
       principal_ids  = [module.logic_app_standard.identity_principal_ids[local.logic_app_2].system_assigned]
-      role_names     = ["Logic Apps Standard Operator"]
+      role_ids       = [time_sleep.peer_caller_role.triggers.role_definition_id]
       principal_type = "ServicePrincipal"
     }
   }
