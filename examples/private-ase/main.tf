@@ -687,6 +687,12 @@ module "logic_app_standard" {
       site_config = {
         always_on = true
 
+        # Two settings the security review asked for that the host module does not default yet.
+        # FTPS off: the content arrives through ARM ZipDeploy and FTP basic authentication is
+        # already off, so nothing uses it. HTTP/2 on for the apps' own endpoints.
+        ftps_state    = "Disabled"
+        http2_enabled = true
+
         ip_restriction_default_action = local.external ? "Deny" : null
         ip_restrictions = local.external ? [{
           name        = "SentinelAccess"

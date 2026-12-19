@@ -476,8 +476,9 @@ az monitor log-analytics query --workspace "$ws" --output table \
 Record the resource names before destroy. Both
 runtime accounts need a storage key for this host. The package and flow log accounts
 should report shared keys off. Check that both app references resolve, the workspace
-blocks local authentication, the ASE has internal encryption and a system identity, and
-both NSGs deny unmatched outbound connections. Avoid dumping app settings or state.
+blocks local authentication, the ASE has internal encryption and a system identity,
+both NSGs deny unmatched outbound connections, and both apps have FTPS disabled and HTTP/2
+on. Avoid dumping app settings or state.
 
 ```bash
 ase=$(terraform output -raw ase_name)
@@ -493,6 +494,10 @@ aseid=$(az resource list -g "$rg" --resource-type Microsoft.Web/hostingEnvironme
 az rest --method get --url "https://management.azure.com${aseid}?api-version=2022-03-01" \
   --query "{identity:identity.type,encryption:properties.clusterSettings[?name=='InternalEncryption'].value | [0]}" -o table
 az network nsg list -g "$rg" --query "[].{name:name,outboundDeny:securityRules[?name=='DenyAllOutbound'].priority | [0]}" -o table
+for id in $(terraform output -json logic_app_ids | jq -r '.[]'); do
+  az rest --method get --url "https://management.azure.com${id}/config/web?api-version=2024-04-01" \
+    --query 'properties.{ftps:ftpsState,http2:http20Enabled,minTls:minTlsVersion,alwaysOn:alwaysOn}' -o table
+done
 az network watcher flow-log list --location uksouth --query "[?name=='$flow'].{name:name,enabled:enabled,state:provisioningState}" -o table
 # Flow log delivery, read through ARM because the account has no public endpoint: Network Watcher
 # creates this container with its first write, a few minutes after the flow log.
