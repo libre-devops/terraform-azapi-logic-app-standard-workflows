@@ -681,6 +681,20 @@ module "package_private_endpoint" {
   }
 }
 
+# The runner profile also admits callers that authenticate with a managed identity from this
+# subscription. Learn: a subscription rule "allows inbound access authenticated using any managed
+# identity from the subscription". Traffic between associated resources needs no rule when it uses
+# managed identities, which is why every associated resource has one. The private profile gets no
+# subscription rule: it would open the runtime accounts' and the DCE's public endpoints (see below).
+locals {
+  subscription_access_rules = var.allow_subscription_identities ? {
+    "allow-subscription-inbound" = {
+      direction        = "Inbound"
+      subscription_ids = ["/subscriptions/${data.azurerm_client_config.current.subscription_id}"]
+    }
+  } : {}
+}
+
 # A network security perimeter around the PaaS resources that support one: the three storage
 # accounts, the workspace and the DCE (Application Insights is covered through its workspace, as
 # Microsoft documents). Private endpoint traffic is not subject to the perimeter, so the apps are
@@ -710,14 +724,17 @@ module "nsp" {
     (local.nsp_name) = {
       profiles = {
         # The package account (upload) and, in internal mode, the workspace (verification queries)
-        # admit the runner.
+        # admit the runner, and managed identities from this subscription.
         "runner" = {
-          access_rules = var.allow_runner_ip ? {
-            "allow-runner-inbound" = {
-              direction        = "Inbound"
-              address_prefixes = ["${module.runner_ip.public_ip_address}/32"]
-            }
-          } : {}
+          access_rules = merge(
+            var.allow_runner_ip ? {
+              "allow-runner-inbound" = {
+                direction        = "Inbound"
+                address_prefixes = ["${module.runner_ip.public_ip_address}/32"]
+              }
+            } : {},
+            local.subscription_access_rules,
+          )
           associations = merge(
             { "package" = { resource_id = module.package_storage.ids[local.sa_name], access_mode = var.nsp_access_mode } },
             local.external ? {} : { "workspace" = { resource_id = module.log_analytics.workspace_ids[local.law_name], access_mode = var.nsp_access_mode } },

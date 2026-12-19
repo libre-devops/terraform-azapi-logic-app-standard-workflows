@@ -4,6 +4,12 @@ variable "allow_runner_ip" {
   default     = true
 }
 
+variable "allow_subscription_identities" {
+  description = "Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts and the DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow_runner_ip)."
+  type        = bool
+  default     = true
+}
+
 variable "ase_mode" {
   description = "What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table."
   type        = string

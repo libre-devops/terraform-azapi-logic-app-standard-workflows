@@ -1261,6 +1261,20 @@ module "package_private_endpoint" {
   }
 }
 
+# The runner profile also admits callers that authenticate with a managed identity from this
+# subscription. Learn: a subscription rule "allows inbound access authenticated using any managed
+# identity from the subscription". Traffic between associated resources needs no rule when it uses
+# managed identities, which is why every associated resource has one. The private profile gets no
+# subscription rule: it would open the runtime accounts' and the DCE's public endpoints (see below).
+locals {
+  subscription_access_rules = var.allow_subscription_identities ? {
+    "allow-subscription-inbound" = {
+      direction        = "Inbound"
+      subscription_ids = ["/subscriptions/${data.azurerm_client_config.current.subscription_id}"]
+    }
+  } : {}
+}
+
 # A network security perimeter around the PaaS resources that support one: the three storage
 # accounts, the workspace and the DCE (Application Insights is covered through its workspace, as
 # Microsoft documents). Private endpoint traffic is not subject to the perimeter, so the apps are
@@ -1290,14 +1304,17 @@ module "nsp" {
     (local.nsp_name) = {
       profiles = {
         # The package account (upload) and, in internal mode, the workspace (verification queries)
-        # admit the runner.
+        # admit the runner, and managed identities from this subscription.
         "runner" = {
-          access_rules = var.allow_runner_ip ? {
-            "allow-runner-inbound" = {
-              direction        = "Inbound"
-              address_prefixes = ["${module.runner_ip.public_ip_address}/32"]
-            }
-          } : {}
+          access_rules = merge(
+            var.allow_runner_ip ? {
+              "allow-runner-inbound" = {
+                direction        = "Inbound"
+                address_prefixes = ["${module.runner_ip.public_ip_address}/32"]
+              }
+            } : {},
+            local.subscription_access_rules,
+          )
           associations = merge(
             { "package" = { resource_id = module.package_storage.ids[local.sa_name], access_mode = var.nsp_access_mode } },
             local.external ? {} : { "workspace" = { resource_id = module.log_analytics.workspace_ids[local.law_name], access_mode = var.nsp_access_mode } },
@@ -1691,6 +1708,7 @@ module "automation_rule" {
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_allow_runner_ip"></a> [allow\_runner\_ip](#input\_allow\_runner\_ip) | Let the public IP of whatever runs Terraform reach the package account (firewall ip\_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase\_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, the perimeter has no inbound rule, and the runner reaches the package through its private endpoint (see runner\_address\_prefixes). | `bool` | `true` | no |
+| <a name="input_allow_subscription_identities"></a> [allow\_subscription\_identities](#input\_allow\_subscription\_identities) | Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts and the DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow\_runner\_ip). | `bool` | `true` | no |
 | <a name="input_ase_mode"></a> [ase\_mode](#input\_ase\_mode) | What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table. | `string` | `"internal"` | no |
 | <a name="input_deployed_branch"></a> [deployed\_branch](#input\_deployed\_branch) | Branch this was deployed from, for the tag module. | `string` | `"local"` | no |
 | <a name="input_deployed_repo"></a> [deployed\_repo](#input\_deployed\_repo) | Repository this was deployed from, for the tag module. | `string` | `"terraform-azapi-logic-app-standard-workflows"` | no |
