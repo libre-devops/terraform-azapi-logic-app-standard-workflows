@@ -25,8 +25,8 @@
 #   - External mode adds Microsoft Sentinel analysis at GBP 4.1023 (USD 5.38) per GB, with the
 #     first 10 GB a day free for 31 days on a newly enabled workspace (Learn), and a Standard
 #     connector action, GBP 0.0001 (USD 0.000125), for each Sentinel connector call: pennies.
-#   - Budget GBP 1 to 2 for a short run at low volume. Allow for Key Vault operations, flow
-#     logging and traffic analytics. A forgotten I1v2 instance alone is about GBP 315 a month.
+#   - Budget GBP 1 to 2 for a short run at low volume. Allow for Key Vault operations and flow
+#     log storage. A forgotten I1v2 instance alone is about GBP 315 a month.
 #   - NSGs, the network security perimeter, the private link scope, the DCE and the DCR have no
 #     meter in the retail price list.
 #   - Destroy straight after the proof, and check that nothing is left behind.
@@ -833,6 +833,12 @@ module "package_private_endpoint" {
 # Azure normally provisions the regional watcher with the first VNet. The flow log lives
 # in the watcher group. Check that separately on destroy. App Service and Logic Apps are
 # outside the documented coverage of VNet flow logs.
+#
+# No traffic analytics, on purpose. Learn (Network Watcher FAQ): it is "currently not supported"
+# for a Log Analytics workspace in a network security perimeter, which is where internal mode puts
+# the workspace, and it creates its own data collection endpoint and rule (NWTA-*) in the
+# workspace's resource group, outside this configuration. Add a traffic_analytics block to the
+# flow log where the workspace sits outside any perimeter.
 data "azurerm_network_watcher" "this" {
   name                = "NetworkWatcher_${local.location}"
   resource_group_name = "NetworkWatcherRG"
@@ -868,11 +874,6 @@ module "flow_logs" {
     "fl-${local.vnet_name}" = {
       target_resource_id = module.network.vnet_id
       storage_account_id = module.flow_log_storage.ids[local.fl_sa_name]
-      traffic_analytics = {
-        interval_in_minutes   = 10
-        workspace_resource_id = module.log_analytics.workspace_ids[local.law_name]
-        workspace_id          = module.log_analytics.workspace_guids[local.law_name]
-      }
     }
   }
 }

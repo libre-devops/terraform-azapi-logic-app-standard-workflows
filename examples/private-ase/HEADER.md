@@ -83,8 +83,8 @@ Read this before applying.
   calls are managed connector operations, which Learn says the Standard model bills per call at the
   Standard or Enterprise connector rate; the connector reference lists it as class Standard.
 - Allow 60 to 90 minutes and roughly GBP 1 to 2 for a short internal proof at low volume.
-  More time or traffic increases the bill. Account for vault operations, flow log storage,
-  traffic analytics and ingestion. Destroy immediately after the checks.
+  More time or traffic increases the bill. Account for vault operations, flow log storage
+  and ingestion. Destroy immediately after the checks.
 - A month with the I1v2 and private endpoints costs about GBP 376 in internal mode or
   GBP 382 in external mode, before the other services.
 - **No meter.** NSGs, the network security perimeter, the Azure Monitor private link scope, the DCE,
@@ -334,7 +334,7 @@ Sources:
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint and one vault endpoint, plus a `sites` endpoint for app 1 in external mode | `libre-devops/private-endpoint/azurerm` |
 | Package account with a `deployments` container and a separate flow log account | `libre-devops/storage-account/azurerm` |
 | RBAC vault with private DNS at `privatelink.vaultcore.azure.net` | `libre-devops/keyvault/azurerm` |
-| VNet flow log and traffic analytics every ten minutes | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
+| VNet flow log to its own storage account | [network-watcher-flow-logs at 2ccbf83](https://github.com/libre-devops/terraform-azurerm-network-watcher-flow-logs/tree/2ccbf83dbf431f3efb2e38f0e16465afeb14be16) |
 | Workspace with the `LogicAppPrivateProof_CL` table; workspace-based Application Insights | `libre-devops/log-analytics-workspace/azurerm`, `libre-devops/application-insights/azurerm` |
 | DCE (public access off, system-assigned identity) and logs ingestion DCR | `libre-devops/data-collection/azapi` |
 | Azure Monitor private link scope, ingestion private only | `libre-devops/monitor-private-link-scope/azurerm` |
@@ -412,10 +412,17 @@ before relying on this list.
 
 The VNet flow log lives in `NetworkWatcherRG`. Its separate storage account disables public
 access and shared keys, allows trusted Azure services and stays outside the perimeter.
-Check delivery to storage and traffic analytics independently. Microsoft lists App Service,
+Check delivery to storage: Network Watcher writes one blob an hour, appended every minute,
+under the `insights-logs-flowlogflowevent` container. Microsoft lists App Service,
 Functions and Logic Apps as [unsupported for VNet flow logs](https://learn.microsoft.com/azure/network-watcher/vnet-flow-logs-overview).
-An empty table cannot prove isolation. Use the NSG rules, workflow results and private
+An empty log cannot prove isolation. Use the NSG rules, workflow results and private
 ingestion evidence alongside perimeter diagnostics.
+
+There is no traffic analytics. The [Network Watcher FAQ](https://learn.microsoft.com/azure/network-watcher/frequently-asked-questions)
+says it is not supported for a Log Analytics workspace in a network security perimeter, where
+internal mode puts the workspace, and it creates its own data collection endpoint and rule
+(`NWTA-*`) in the workspace's resource group. Add a `traffic_analytics` block to the flow log
+where the workspace sits outside any perimeter.
 
 ## How to verify
 
@@ -486,8 +493,11 @@ aseid=$(az resource list -g "$rg" --resource-type Microsoft.Web/hostingEnvironme
 az rest --method get --url "https://management.azure.com${aseid}?api-version=2022-03-01" \
   --query "{identity:identity.type,encryption:properties.clusterSettings[?name=='InternalEncryption'].value | [0]}" -o table
 az network nsg list -g "$rg" --query "[].{name:name,outboundDeny:securityRules[?name=='DenyAllOutbound'].priority | [0]}" -o table
-az network watcher flow-log list --location uksouth --query "[?name=='$flow'].{name:name,enabled:enabled}" -o table
-az monitor log-analytics query --workspace "$ws" --analytics-query 'NTANetAnalytics | count' -o table
+az network watcher flow-log list --location uksouth --query "[?name=='$flow'].{name:name,enabled:enabled,state:provisioningState}" -o table
+# Flow log delivery, read through ARM because the account has no public endpoint: Network Watcher
+# creates this container with its first write, a few minutes after the flow log.
+flowsa=$(az storage account list -g "$rg" --query "[?starts_with(name, 'stfl')].name | [0]" -o tsv)
+az storage container-rm list --storage-account "$flowsa" -g "$rg" --query "[?name=='insights-logs-flowlogflowevent'].name" -o tsv
 ```
 
 Check each workflow's latest run in addition to the rows. The four internal workflows
@@ -592,8 +602,7 @@ Sources:
 Destroy in the same workspace immediately after a run, including a failed apply.
 Check that state is empty and the test group, ASE, custom role, role assignments, smart
 detector rule and action group have gone. Check deleted workspaces and deleted vaults
-for the proof names. The regional watcher is shared. Check the exact flow log separately
-and check that traffic analytics left no associated DCR or DCE.
+for the proof names. The regional watcher is shared. Check the exact flow log separately.
 
 ```bash
 terraform state list
