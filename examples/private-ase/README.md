@@ -72,7 +72,7 @@ External mode without the Azure Monitor private link scope (`monitor_private_lin
   under regional demand. In UK South the ASE took about 11 minutes, and the first Isolated v2 plan
   on it about 17 minutes more before it had a worker. Each app then takes about 30 seconds to create
   and each ZipDeploy about 35 seconds. There is no published figure for a delete; Azure deleted the
-  ASE in 7 to 8.5 minutes, and a full destroy took about 18 minutes.
+  ASE in 7 to 9 minutes, and a full destroy took 18 to 19 minutes.
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices, pay as you go, before tax:
