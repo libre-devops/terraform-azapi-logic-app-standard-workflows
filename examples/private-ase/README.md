@@ -51,7 +51,7 @@ environment replaces the ASE. Pick the mode before applying.
   when zone redundant or under regional demand. In UK South the ASE took about 11 minutes, and the
   first Isolated v2 plan on it about 17 minutes more before it had a worker. Each app then takes
   about 30 seconds to create and each ZipDeploy about 35 seconds. Learn publishes no figure for a
-  delete; Azure deleted the ASE in 7 to 8.5 minutes.
+  delete; Azure deleted the ASE in 7 to 8.5 minutes, and a full destroy took about 18 minutes.
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices, pay as you go, before tax:
@@ -91,7 +91,7 @@ Sources: [Azure Retail Prices API](https://prices.azure.com/api/retail/prices),
 |---|---|
 | VNet with an ASE subnet (delegated, /24) and a private endpoint subnet, both private subnets (no default outbound access) | `libre-devops/network/azurerm` |
 | One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
-| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azapi`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
+| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | [app-service-environment (azapi) at fc36bf2](https://github.com/libre-devops/terraform-azapi-app-service-environment/tree/fc36bf2c61c4c447114ff9b55c852859259428b5), `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
 | One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint and one vault endpoint, plus a `sites` endpoint for app 1 in external mode | `libre-devops/private-endpoint/azurerm` |
 | Package account with a `deployments` container, and a separate flow log account | `libre-devops/storage-account/azurerm` |
@@ -368,9 +368,9 @@ az storage account list --resource-group "$rg" --output table \
 az appservice ase show --name "$(terraform output -raw ase_name)" --resource-group "$rg" \
   --query "{name:name, internalLoadBalancingMode:internalLoadBalancingMode}" --output table
 
-# 6. The perimeter's access logs: Private rows (NspPrivateInboundAllowed) for the runtime accounts
-#    show the apps reaching storage through their private endpoints; Denied rows show public
-#    attempts the perimeter refused.
+# 6. The perimeter's access logs: Intra-Perimeter rows for the workspace are the DCE writing to
+#    it, Public rows with Allowed are the runner reaching the package account and the workspace,
+#    and Denied rows are public attempts the perimeter refused.
 az monitor log-analytics query --workspace "$ws" --output table \
   --analytics-query "NSPAccessLogs | summarize events = sum(coalesce(Count, 1)) by Category, TrafficType, ResultAction, resource=tostring(split(ServiceResourceId, '/')[-1])"
 ```
@@ -455,7 +455,7 @@ curl -s -o /dev/null --max-time 15 -w '%{http_code}\n' "https://${host}/"
 incident=$(cat /proc/sys/kernel/random/uuid)
 az rest --method put \
   --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/incidents/${incident}?api-version=2025-09-01" \
-  --body '{"properties": {"title": "Option 3 proof", "severity": "Informational", "status": "New"}}' \
+  --body '{"properties": {"title": "private-ase example test incident", "severity": "Informational", "status": "New"}}' \
   --query "{number:properties.incidentNumber, created:properties.createdTimeUtc}" --output table
 
 # 10. A few minutes later: the playbook's comment on the incident, "Handled by <app 1> on the ASE".
@@ -927,9 +927,12 @@ module "private_dns_zone" {
 # mode None): the apps and scm sites answer on a public inbound address and are put into public
 # DNS by the platform, and private endpoints are allowed for apps, which Learn requires before an
 # app on an ASE v3 can have one.
+#
+# Pinned to a commit: its outputs wait for the ASE's networking configuration write, so the plan is
+# created only after that write has finished. A plan whose create overlaps a write on its ASE can
+# stay in "Creating" with no worker.
 module "app_service_environment" {
-  source  = "libre-devops/app-service-environment/azapi"
-  version = "~> 5.0"
+  source = "git::https://github.com/libre-devops/terraform-azapi-app-service-environment.git?ref=fc36bf2c61c4c447114ff9b55c852859259428b5"
 
   resource_group_id = module.rg.ids[local.rg_name]
   tags              = module.tags.tags
@@ -1921,7 +1924,7 @@ module "automation_rule" {
 | ---- | ------ | ------- |
 | <a name="module_app_1_private_endpoint"></a> [app\_1\_private\_endpoint](#module\_app\_1\_private\_endpoint) | libre-devops/private-endpoint/azurerm | ~> 5.1 |
 | <a name="module_app_roles"></a> [app\_roles](#module\_app\_roles) | libre-devops/role-assignment/azurerm | ~> 5.0 |
-| <a name="module_app_service_environment"></a> [app\_service\_environment](#module\_app\_service\_environment) | libre-devops/app-service-environment/azapi | ~> 5.0 |
+| <a name="module_app_service_environment"></a> [app\_service\_environment](#module\_app\_service\_environment) | git::https://github.com/libre-devops/terraform-azapi-app-service-environment.git | fc36bf2c61c4c447114ff9b55c852859259428b5 |
 | <a name="module_application_insights"></a> [application\_insights](#module\_application\_insights) | libre-devops/application-insights/azurerm | ~> 5.1 |
 | <a name="module_ase_dns_records"></a> [ase\_dns\_records](#module\_ase\_dns\_records) | libre-devops/private-dns-records/azurerm | ~> 5.0 |
 | <a name="module_automation_rule"></a> [automation\_rule](#module\_automation\_rule) | git::https://github.com/libre-devops/terraform-azapi-sentinel-automation-rules.git | 4.0.0 |
@@ -1973,15 +1976,15 @@ module "automation_rule" {
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_allow_runner_ip"></a> [allow\_runner\_ip](#input\_allow\_runner\_ip) | Let the public IP of whatever runs Terraform reach the package account (firewall ip\_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase\_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, set allow\_subscription\_identities = false too to remove the remaining runner rule. The runner reaches the package through its private endpoint (see runner\_address\_prefixes). | `bool` | `true` | no |
 | <a name="input_allow_subscription_identities"></a> [allow\_subscription\_identities](#input\_allow\_subscription\_identities) | Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts, Key Vault and the internal DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow\_runner\_ip). | `bool` | `true` | no |
-| <a name="input_ase_mode"></a> [ase\_mode](#input\_ase\_mode) | What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table. | `string` | `"internal"` | no |
-| <a name="input_deny_other_outbound"></a> [deny\_other\_outbound](#input\_deny\_other\_outbound) | Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, which is the first step when a deployment is built up one control at a time. | `bool` | `true` | no |
+| <a name="input_ase_mode"></a> [ase\_mode](#input\_ase\_mode) | The ASE's mode. internal (the default) builds an internal (ILB) ASE with no public endpoint on any app. external builds an external ASE for Microsoft Sentinel playbooks: the apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel is onboarded on the workspace, and an automation rule runs an incident playbook on app 1; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE. See the README's mode table. | `string` | `"internal"` | no |
+| <a name="input_deny_other_outbound"></a> [deny\_other\_outbound](#input\_deny\_other\_outbound) | Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, for turning the controls on one at a time. | `bool` | `true` | no |
 | <a name="input_deployed_branch"></a> [deployed\_branch](#input\_deployed\_branch) | Branch this was deployed from, for the tag module. | `string` | `"local"` | no |
 | <a name="input_deployed_repo"></a> [deployed\_repo](#input\_deployed\_repo) | Repository this was deployed from, for the tag module. | `string` | `"terraform-azapi-logic-app-standard-workflows"` | no |
 | <a name="input_loc"></a> [loc](#input\_loc) | Short region code used in resource names. | `string` | `"uks"` | no |
-| <a name="input_nsp_access_mode"></a> [nsp\_access\_mode](#input\_nsp\_access\_mode) | Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, for a live run that Enforced blocks unexpectedly. Private endpoint traffic is not subject to the perimeter in either mode. | `string` | `"Enforced"` | no |
+| <a name="input_nsp_access_mode"></a> [nsp\_access\_mode](#input\_nsp\_access\_mode) | Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, which helps to find a request that Enforced blocks. Private endpoint traffic is not subject to the perimeter in either mode. | `string` | `"Enforced"` | no |
 | <a name="input_package_sas_type"></a> [package\_sas\_type](#input\_package\_sas\_type) | How the package SAS is signed. user\_delegation (the default) uses the Azure CLI on the runner and leaves shared key access off on the package account. service is signed by ARM with the account key, for runners without the Azure CLI, and turns shared key access on for the package account only. | `string` | `"user_delegation"` | no |
 | <a name="input_runner_address_prefixes"></a> [runner\_address\_prefixes](#input\_runner\_address\_prefixes) | Address prefixes of a self-hosted runner inside the VNet or a peered one, allowed through the private endpoint subnet's NSG on 443 to upload the package. Use with allow\_runner\_ip = false; the runner's network also needs the privatelink.blob.core.windows.net zone. | `list(string)` | `[]` | no |
-| <a name="input_scm_ip_restriction_default_action"></a> [scm\_ip\_restriction\_default\_action](#input\_scm\_ip\_restriction\_default\_action) | External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if a live run fails the deploy with Deny, set Allow and say so in the run's findings. Internal mode leaves the scm site alone: it is on the internal load balancer. | `string` | `"Deny"` | no |
+| <a name="input_scm_ip_restriction_default_action"></a> [scm\_ip\_restriction\_default\_action](#input\_scm\_ip\_restriction\_default\_action) | External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if the deploy fails with Deny, set Allow. Internal mode leaves the scm site alone: it is on the internal load balancer. | `string` | `"Deny"` | no |
 | <a name="input_short"></a> [short](#input\_short) | Short organisation prefix used in resource names. | `string` | `"ldo"` | no |
 | <a name="input_web_api_version"></a> [web\_api\_version](#input\_web\_api\_version) | Microsoft.Web api-version app 2's workflow uses for the listCallbackUrl call to ARM. | `string` | `"2024-04-01"` | no |
 
@@ -1997,7 +2000,7 @@ module "automation_rule" {
 | <a name="output_logs_ingestion_uri"></a> [logs\_ingestion\_uri](#output\_logs\_ingestion\_uri) | The logs ingestion URI the workflows read from the LOGS\_INGESTION\_URI app setting. |
 | <a name="output_package_sha256"></a> [package\_sha256](#output\_package\_sha256) | Map of app name to its deployed package hash: the promotion and rollback record. |
 | <a name="output_package_storage_account_name"></a> [package\_storage\_account\_name](#output\_package\_storage\_account\_name) | The deployment package account. The runner perimeter profile controls access to its public endpoint. |
-| <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | The proof resource group. The flow log lives in the regional Network Watcher group. |
+| <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | The example's resource group. The flow log lives in the regional Network Watcher group. |
 | <a name="output_sentinel_automation_rule_id"></a> [sentinel\_automation\_rule\_id](#output\_sentinel\_automation\_rule\_id) | External mode: the automation rule that runs the playbook on every new incident; the workspace id is everything before /providers/Microsoft.SecurityInsights. Null in internal mode. |
 | <a name="output_sentinel_connection_id"></a> [sentinel\_connection\_id](#output\_sentinel\_connection\_id) | External mode: the V2 azuresentinel connection the playbook uses. Null in internal mode. |
 | <a name="output_sentinel_playbook_workflow_id"></a> [sentinel\_playbook\_workflow\_id](#output\_sentinel\_playbook\_workflow\_id) | External mode: the playbook, app 1's sentinel-incident workflow (site id plus /workflows/<name>), as the automation rule names it. Null in internal mode. |

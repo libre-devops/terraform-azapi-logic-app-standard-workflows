@@ -51,7 +51,7 @@ environment replaces the ASE. Pick the mode before applying.
   when zone redundant or under regional demand. In UK South the ASE took about 11 minutes, and the
   first Isolated v2 plan on it about 17 minutes more before it had a worker. Each app then takes
   about 30 seconds to create and each ZipDeploy about 35 seconds. Learn publishes no figure for a
-  delete; Azure deleted the ASE in 7 to 8.5 minutes.
+  delete; Azure deleted the ASE in 7 to 8.5 minutes, and a full destroy took about 18 minutes.
 - **Floor.** An ASE v3 bills at least one Windows I1v2 instance per hour even when it is empty. The
   one I1v2 plan here is that instance, so the charge is not added twice.
 - **Prices.** UK South retail prices, pay as you go, before tax:
@@ -91,7 +91,7 @@ Sources: [Azure Retail Prices API](https://prices.azure.com/api/retail/prices),
 |---|---|
 | VNet with an ASE subnet (delegated, /24) and a private endpoint subnet, both private subnets (no default outbound access) | `libre-devops/network/azurerm` |
 | One NSG per subnet; an optional rule for a VNet runner; external mode: inbound 443 from `AzureSentinel` | `libre-devops/nsg/azurerm`, `libre-devops/nsg-rules/azurerm` |
-| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | `libre-devops/app-service-environment/azapi`, `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
+| ASE v3. Internal mode: its `<ase>.appserviceenvironment.net` zone and `@`, `*`, `*.scm` records. External mode: a zone named after app 1's host name, its `@` record on app 1's private endpoint | [app-service-environment (azapi) at fc36bf2](https://github.com/libre-devops/terraform-azapi-app-service-environment/tree/fc36bf2c61c4c447114ff9b55c852859259428b5), `libre-devops/private-dns-zone/azurerm`, `libre-devops/private-dns-records/azurerm` |
 | One I1v2 Windows plan on the ASE, two Logic Apps with private runtime storage and Always On; external mode: access restrictions | `libre-devops/logic-app-standard/azurerm` |
 | Eight runtime storage private endpoints, one package blob endpoint, one Azure Monitor endpoint and one vault endpoint, plus a `sites` endpoint for app 1 in external mode | `libre-devops/private-endpoint/azurerm` |
 | Package account with a `deployments` container, and a separate flow log account | `libre-devops/storage-account/azurerm` |
@@ -368,9 +368,9 @@ az storage account list --resource-group "$rg" --output table \
 az appservice ase show --name "$(terraform output -raw ase_name)" --resource-group "$rg" \
   --query "{name:name, internalLoadBalancingMode:internalLoadBalancingMode}" --output table
 
-# 6. The perimeter's access logs: Private rows (NspPrivateInboundAllowed) for the runtime accounts
-#    show the apps reaching storage through their private endpoints; Denied rows show public
-#    attempts the perimeter refused.
+# 6. The perimeter's access logs: Intra-Perimeter rows for the workspace are the DCE writing to
+#    it, Public rows with Allowed are the runner reaching the package account and the workspace,
+#    and Denied rows are public attempts the perimeter refused.
 az monitor log-analytics query --workspace "$ws" --output table \
   --analytics-query "NSPAccessLogs | summarize events = sum(coalesce(Count, 1)) by Category, TrafficType, ResultAction, resource=tostring(split(ServiceResourceId, '/')[-1])"
 ```
@@ -455,7 +455,7 @@ curl -s -o /dev/null --max-time 15 -w '%{http_code}\n' "https://${host}/"
 incident=$(cat /proc/sys/kernel/random/uuid)
 az rest --method put \
   --url "https://management.azure.com${wsid}/providers/Microsoft.SecurityInsights/incidents/${incident}?api-version=2025-09-01" \
-  --body '{"properties": {"title": "Option 3 proof", "severity": "Informational", "status": "New"}}' \
+  --body '{"properties": {"title": "private-ase example test incident", "severity": "Informational", "status": "New"}}' \
   --query "{number:properties.incidentNumber, created:properties.createdTimeUtc}" --output table
 
 # 10. A few minutes later: the playbook's comment on the incident, "Handled by <app 1> on the ASE".

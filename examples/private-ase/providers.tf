@@ -7,7 +7,7 @@ provider "azurerm" {
       prevent_deletion_if_contains_resources = false
     }
 
-    # The dedicated proof vault and its secrets must go with the test stack.
+    # The example's vault and its secrets go with the stack on destroy.
     key_vault {
       purge_soft_delete_on_destroy = true
     }

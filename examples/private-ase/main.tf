@@ -398,9 +398,12 @@ module "private_dns_zone" {
 # mode None): the apps and scm sites answer on a public inbound address and are put into public
 # DNS by the platform, and private endpoints are allowed for apps, which Learn requires before an
 # app on an ASE v3 can have one.
+#
+# Pinned to a commit: its outputs wait for the ASE's networking configuration write, so the plan is
+# created only after that write has finished. A plan whose create overlaps a write on its ASE can
+# stay in "Creating" with no worker.
 module "app_service_environment" {
-  source  = "libre-devops/app-service-environment/azapi"
-  version = "~> 5.0"
+  source = "git::https://github.com/libre-devops/terraform-azapi-app-service-environment.git?ref=fc36bf2c61c4c447114ff9b55c852859259428b5"
 
   resource_group_id = module.rg.ids[local.rg_name]
   tags              = module.tags.tags

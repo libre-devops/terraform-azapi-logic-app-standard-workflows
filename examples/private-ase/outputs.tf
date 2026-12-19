@@ -45,7 +45,7 @@ output "package_storage_account_name" {
 }
 
 output "resource_group_name" {
-  description = "The proof resource group. The flow log lives in the regional Network Watcher group."
+  description = "The example's resource group. The flow log lives in the regional Network Watcher group."
   value       = local.rg_name
 }
 

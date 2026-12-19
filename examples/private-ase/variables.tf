@@ -11,7 +11,7 @@ variable "allow_subscription_identities" {
 }
 
 variable "ase_mode" {
-  description = "What the example proves. internal (the default) builds the fully private proof: an internal (ILB) ASE, no public endpoint on any app. external builds option 3: an external ASE whose apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel onboarded on the workspace, and a Sentinel incident playbook on app 1 run by an automation rule; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE (hours). See the README's mode table."
+  description = "The ASE's mode. internal (the default) builds an internal (ILB) ASE with no public endpoint on any app. external builds an external ASE for Microsoft Sentinel playbooks: the apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel is onboarded on the workspace, and an automation rule runs an incident playbook on app 1; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE. See the README's mode table."
   type        = string
   default     = "internal"
 
@@ -22,7 +22,7 @@ variable "ase_mode" {
 }
 
 variable "deny_other_outbound" {
-  description = "Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, which is the first step when a deployment is built up one control at a time."
+  description = "Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, for turning the controls on one at a time."
   type        = bool
   default     = true
 }
@@ -46,7 +46,7 @@ variable "loc" {
 }
 
 variable "nsp_access_mode" {
-  description = "Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, for a live run that Enforced blocks unexpectedly. Private endpoint traffic is not subject to the perimeter in either mode."
+  description = "Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, which helps to find a request that Enforced blocks. Private endpoint traffic is not subject to the perimeter in either mode."
   type        = string
   default     = "Enforced"
 
@@ -74,7 +74,7 @@ variable "runner_address_prefixes" {
 }
 
 variable "scm_ip_restriction_default_action" {
-  description = "External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if a live run fails the deploy with Deny, set Allow and say so in the run's findings. Internal mode leaves the scm site alone: it is on the internal load balancer."
+  description = "External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. Microsoft Learn does not say whether the ARM ZipDeploy this example uses reaches Kudu through those access restrictions; if the deploy fails with Deny, set Allow. Internal mode leaves the scm site alone: it is on the internal load balancer."
   type        = string
   default     = "Deny"
 
