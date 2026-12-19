@@ -1,3 +1,8 @@
+<!--
+  Keep the title and badges OUTSIDE the centered <div>: the Terraform Registry's markdown renderer
+  does not parse markdown inside an HTML block, so a # heading or [![badge]] in the div renders as
+  literal text on the registry. Only the logo (HTML) goes in the div.
+-->
 <div align="center">
   <a href="https://libredevops.org">
     <picture>
@@ -13,29 +18,31 @@ Logic App **Standard** workflow content as code: workflows rendered from portal-
 `templatefile`, packaged with `connections.json` and `host.json`, and deployed through the ARM
 ZipDeploy extension, so a content change plans before it applies and needs no publishing profile.
 
+[![CI](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/libre-devops/terraform-azapi-logic-app-standard-workflows?sort=semver&label=release)](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/releases/latest)
+[![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)
+[![License](https://img.shields.io/github/license/libre-devops/terraform-azapi-logic-app-standard-workflows)](./LICENSE)
+
 ---
 
 ## Overview
 
-This is the Standard counterpart to
-[`terraform-azapi-logic-app-workflow`](https://github.com/libre-devops/terraform-azapi-logic-app-workflow),
-and it is deliberately **not** a port of it, because the platform is not the same underneath.
+The Standard counterpart to
+[`terraform-azapi-logic-app-workflow`](https://github.com/libre-devops/terraform-azapi-logic-app-workflow).
+It is not a port of that module, because Standard stores workflows differently.
 
 > **On Standard, a workflow is not an ARM resource.** There is no `Microsoft.Web/sites/workflows`
 > type. A workflow is a file, `<name>/workflow.json`, inside a package the Functions host loads
 > alongside `connections.json` and `host.json`.
 
-So the Consumption module's whole shape (one PUT per workflow, per-workflow lifecycle, `deploy_tier`
-ordering) has no equivalent here, and imitating it would be a lie about the platform.
-
-What **is** an ARM resource is the deployment: `Microsoft.Web/sites/extensions` named `ZipDeploy`,
-carrying a `packageUri` the platform fetches. That is why this module is azapi rather than a shell
-script, and it buys two things that matter:
+The Consumption module's shape (one PUT per workflow, a lifecycle per workflow, `deploy_tier`
+ordering) has no equivalent here. The ARM resource on Standard is the deployment:
+`Microsoft.Web/sites/extensions` named `ZipDeploy`, carrying a `packageUri` the platform fetches.
+Deploying through it gives two things:
 
 - **No publishing profile.** ZipDeploy through ARM is a control-plane call, so basic authentication
   can stay disabled on the site. The `azurerm` `zip_deploy_file` path needs the basic-auth
-  publishing profile, which is why the Libre DevOps function app modules disable it and tell you to
-  push from outside Terraform.
+  publishing profile.
 - **It plans.** The package hash is in the plan, so a content change is visible before apply, and
   the hash is the promotion and rollback record.
 
@@ -57,11 +64,9 @@ script, and it buys two things that matter:
 
 The plan, storage account and site come from
 [`libre-devops/logic-app-standard/azurerm`](https://registry.terraform.io/modules/libre-devops/logic-app-standard/azurerm)
-or your own configuration. Two reasons, both practical: the host module is mature and duplicating it
-to make one call look tidier is a bad trade, and app settings have exactly one owner. A content
-module that also wrote `WEBSITE_RUN_FROM_PACKAGE` would fight the host module over the same
-attribute on every apply. ZipDeploy touches no app settings at all, which is the other reason to
-prefer it.
+or your own configuration. App settings have one owner, the host module: a content module that also
+wrote `WEBSITE_RUN_FROM_PACKAGE` would change the same attribute on every apply. ZipDeploy touches
+no app settings.
 
 ## Usage
 
@@ -94,19 +99,6 @@ module "logic_app_workflows" {
   }
 }
 ```
-
-## Examples
-
-- [`examples/minimal`](./examples/minimal): one Logic App on a WS1 plan, one workflow, the package
-  account from the storage-account module. The CI self-test applies and destroys it.
-- [`examples/private-ase`](./examples/private-ase): two Logic Apps on an internal App Service
-  Environment v3 with private runtime storage, a private package fetch, a private DCE behind an
-  Azure Monitor private link scope, an app-to-app call over the ASE's internal load balancer, NSGs
-  and a network security perimeter, all from libre-devops modules. `ase_mode = "external"` proves
-  a Microsoft Sentinel playbook on the ASE instead: an external ASE whose apps admit only the
-  `AzureSentinel` service tag, with storage, the package fetch and the DCE still private. Not in the
-  self-test: an ASE takes hours to create and bills from the first hour. Its README has the cost,
-  the reasons for an ASE and the commands that verify a run.
 
 ## The deployment package
 
@@ -150,7 +142,7 @@ So, for a package account behind a private endpoint (public network access off):
 
 1. **The runner must be inside the network.** A hosted runner on the public internet cannot write
    the blob, whatever the bypass says: the `AzureServices` bypass covers trusted Azure services, not
-   your CI agent. That was proven the hard way (see Status). Use a self-hosted runner or agent in a
+   your CI agent. Use a self-hosted runner or agent in a
    VNet that resolves `privatelink.blob.core.windows.net` to the private endpoint, with
    `storage_use_azuread = true` and Storage Blob Data Contributor, or allow-list the runner's egress
    IP on the account's firewall instead of a private endpoint.
@@ -189,9 +181,6 @@ on an internal ASE v3, and shows what is left public and why.
   perimeter has no inbound rule, and the private endpoint subnet's NSG admits the runner on 443. The
   runner's network must resolve `privatelink.blob.core.windows.net` to the private endpoint.
 
-The [internal ASE runs](examples/private-ase/README.md#live-runs) used a service SAS. A live
-test with shared keys off is still needed to verify that ZipDeploy accepts a user delegation SAS.
-
 ## Application Insights telemetry
 
 `app_insights_enhanced_telemetry = true` adds Microsoft's enhanced telemetry switch to the default
@@ -206,68 +195,6 @@ and supports filtering at the source. It needs the app connected to Application 
 module's `app_insights_connection_string`) and the Functions v4 runtime. Off by default; turning it
 on or off changes `host.json`, so the package is deployed again. With your own `host_json`, set the
 key there: the flag is rejected alongside a custom `host_json` rather than silently doing nothing.
-
-## Upgrading from 5.1.x to 5.2.0
-
-- Run `terraform init` for AzAPI 2.11 or later and `hashicorp/local` 2.7 or later. Terraform may
-  still install `hashicorp/time` to retire the old `time_static.sas` from state.
-- Grant the runner Storage Blob Data Contributor on the package account and sign in with
-  Azure CLI. The default no longer requires `listServiceSas/action`. For a runner without the
-  CLI, select `sas_type = "service"` explicitly before upgrading.
-- The deployment trigger changes shape. Expect one deployment of the existing zip. The
-  `package_uri` output for a built zip now contains only the blob URL. Update callers that
-  relied on its previous token. Protect older state versions that may still contain signed URLs.
-- The minimal example now creates its container through the storage module. For an existing
-  example stack, back up the state and move the container before applying. Substitute the
-  actual package account name for `ACCOUNT` and check the plan for unexpected replacements.
-
-  ```bash
-  terraform state mv azurerm_storage_container.packages 'module.package_storage.azurerm_storage_container.this["ACCOUNT/deployments"]'
-  ```
-
-## Upgrading from 5.0.x to 5.1.0
-
-- **The package SAS changes source.** 5.0.x read the storage account through the
-  `azurerm_storage_account` data source (which puts its keys and connection strings in state) and
-  signed a container-scoped SAS with the key locally. 5.1.0 asks the storage resource provider for a
-  blob-scoped SAS through `azapi_resource_action` (`listServiceSas`). Both data sources leave state
-  on their own; nothing to move.
-- **The deployment is now an action, and 5.0.x deploys never finished.** 5.0.x declared ZipDeploy
-  as `azapi_resource.deploy`. ARM has no GET route for `sites/extensions/ZipDeploy`, and
-  `azapi_resource` reads every resource back after creating it, so a 5.0.x apply landed the content
-  in seconds and then failed after azapi's 30 minute retry of a 404. 5.1.0 sends the same PUT as
-  `azapi_resource_action.deploy`, polls it to the deployment record and fails the apply if that
-  record says `Failed`. A `removed` block forgets the old address without a DELETE, so nothing is
-  needed in state. `deployment_id` is now the extension id the deployment is sent to, and the new
-  `deployment_status` output carries the record (`provisioningState`, `status`, `end_time`).
-- **The first apply after the upgrade deploys the same package once more.** The new SAS is a
-  different string, so the `packageUri` changes, `terraform_data.package_version` is replaced and,
-  through `replace_triggered_by`, the ZipDeploy extension runs again with the content you already
-  have. After that, an unchanged package plans no change, as before.
-- **Permissions.** Whatever runs Terraform now needs `Microsoft.Storage/storageAccounts/read` and
-  `listServiceSas/action` on the package account, and no longer needs `listKeys/action` for the SAS
-  (the blob upload still does, unless the azurerm provider has `storage_use_azuread = true`).
-- **Two new plan-time errors.** A package account with shared key access off now fails the plan. It
-  never worked (the platform cannot use the SAS), but 5.0.x let it reach the deploy. A workflow
-  that declares the Consumption `$connections` parameter or reads it with
-  `parameters('$connections')` also fails the plan, naming the workflow; it would have deployed and
-  then failed on its first run.
-- **New inputs.** `storage_api_version` (default `2025-01-01`) for the account read and the SAS
-  action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
-- **`managed_api_connections` gains three optional fields.** `identity_id`, `target_audience` and
-  `target_identity_id` write the user-assigned identity and the `connectionProperties` block
-  Microsoft documents (see [Two authentication blocks](#two-authentication-blocks)). Entries that
-  set none of them write exactly the 5.0.x `connections.json`, so the package does not change.
-
-## Upgrading from 1.x
-
-Version 5.0.0 follows the Libre DevOps convention that a module's major version matches the
-azurerm major it requires: 1.x required azurerm 4, and 5.x requires azurerm `>= 5.0.0, < 6.0.0`.
-Nothing else changes for a caller. The module's azurerm resources were already on their azurerm 5
-form (the package blob is addressed by `storage_container_id`), and azurerm 5 changed nothing in
-the storage account and SAS data sources it reads. The calling stack's provider block needs
-`Microsoft.Storage` and `Microsoft.Web` in `resource_providers_to_register`, since azurerm 5
-registers none by default, and the host module moves to `~> 5.0` alongside.
 
 ## Authoring: the same round trip as Consumption
 
@@ -343,65 +270,115 @@ signing method. The service path checks shared key access. The CLI path fails wi
 error when `az` exits non-zero, and rejects empty output. Checks warn about unused connections,
 key authentication, Stateless workflows, long signature lifetimes and packages over 100 MB.
 
+## Upgrading from 5.1.x to 5.2.0
+
+- Run `terraform init` for AzAPI 2.11 or later and `hashicorp/local` 2.7 or later. Terraform may
+  still install `hashicorp/time` to retire the old `time_static.sas` from state.
+- Grant the runner Storage Blob Data Contributor on the package account and sign in with
+  Azure CLI. The default no longer requires `listServiceSas/action`. For a runner without the
+  CLI, select `sas_type = "service"` explicitly before upgrading.
+- The deployment trigger changes shape. Expect one deployment of the existing zip. The
+  `package_uri` output for a built zip now contains only the blob URL. Update callers that
+  relied on its previous token. Protect older state versions that may still contain signed URLs.
+- The minimal example now creates its container through the storage module. For an existing
+  example stack, back up the state and move the container before applying. Substitute the
+  actual package account name for `ACCOUNT` and check the plan for unexpected replacements.
+
+  ```bash
+  terraform state mv azurerm_storage_container.packages 'module.package_storage.azurerm_storage_container.this["ACCOUNT/deployments"]'
+  ```
+
+## Upgrading from 5.0.x to 5.1.0
+
+- **The package SAS changes source.** 5.0.x read the storage account through the
+  `azurerm_storage_account` data source (which puts its keys and connection strings in state) and
+  signed a container-scoped SAS with the key locally. 5.1.0 asks the storage resource provider for a
+  blob-scoped SAS through `azapi_resource_action` (`listServiceSas`). Both data sources leave state
+  on their own; nothing to move.
+- **The deployment is now an action, and 5.0.x deploys never finished.** 5.0.x declared ZipDeploy
+  as `azapi_resource.deploy`. ARM has no GET route for `sites/extensions/ZipDeploy`, and
+  `azapi_resource` reads every resource back after creating it, so a 5.0.x apply landed the content
+  in seconds and then failed after azapi's 30 minute retry of a 404. 5.1.0 sends the same PUT as
+  `azapi_resource_action.deploy`, polls it to the deployment record and fails the apply if that
+  record says `Failed`. A `removed` block forgets the old address without a DELETE, so nothing is
+  needed in state. `deployment_id` is now the extension id the deployment is sent to, and the new
+  `deployment_status` output carries the record (`provisioningState`, `status`, `end_time`).
+- **The first apply after the upgrade deploys the same package once more.** The new SAS is a
+  different string, so the `packageUri` changes, `terraform_data.package_version` is replaced and,
+  through `replace_triggered_by`, the ZipDeploy extension runs again with the content you already
+  have. After that, an unchanged package plans no change, as before.
+- **Permissions.** Whatever runs Terraform now needs `Microsoft.Storage/storageAccounts/read` and
+  `listServiceSas/action` on the package account, and no longer needs `listKeys/action` for the SAS
+  (the blob upload still does, unless the azurerm provider has `storage_use_azuread = true`).
+- **Two new plan-time errors.** A package account with shared key access off now fails the plan. It
+  never worked (the platform cannot use the SAS), but 5.0.x let it reach the deploy. A workflow
+  that declares the Consumption `$connections` parameter or reads it with
+  `parameters('$connections')` also fails the plan, naming the workflow; it would have deployed and
+  then failed on its first run.
+- **New inputs.** `storage_api_version` (default `2025-01-01`) for the account read and the SAS
+  action, and `app_insights_enhanced_telemetry` (default `false`). The azapi floor stays 2.5.0.
+- **`managed_api_connections` gains three optional fields.** `identity_id`, `target_audience` and
+  `target_identity_id` write the user-assigned identity and the `connectionProperties` block
+  Microsoft documents (see [Two authentication blocks](#two-authentication-blocks)). Entries that
+  set none of them write exactly the 5.0.x `connections.json`, so the package does not change.
+
+## Upgrading from 1.x
+
+Version 5.0.0 follows the Libre DevOps convention that a module's major version matches the
+azurerm major it requires: 1.x required azurerm 4, and 5.x requires azurerm `>= 5.0.0, < 6.0.0`.
+Nothing else changes for a caller. The module's azurerm resources were already on their azurerm 5
+form (the package blob is addressed by `storage_container_id`), and azurerm 5 changed nothing in
+the storage account and SAS data sources it reads. The calling stack's provider block needs
+`Microsoft.Storage` and `Microsoft.Web` in `resource_providers_to_register`, since azurerm 5
+registers none by default, and the host module moves to `~> 5.0` alongside.
+
+## Examples
+
+- [`examples/minimal`](./examples/minimal) - one Logic App on a WS1 plan, one workflow, the package
+  account from the storage-account module. The CI self-test applies and destroys it.
+- [`examples/private-ase`](./examples/private-ase) - two Logic Apps on an internal App Service
+  Environment v3 with private runtime storage, a private package fetch, private ingestion behind an
+  Azure Monitor private link scope, an app-to-app call over the ASE's internal load balancer, NSGs
+  and a network security perimeter. `ase_mode = "external"` builds a Microsoft Sentinel playbook on
+  an external ASE instead. Not in the self-test: an ASE bills from its first hour.
+
 ## Developing
 
-```bash
-terraform init -backend=false && terraform test    # offline: mocked providers, no Azure, no cost
-terraform fmt -recursive -check
-tflint --recursive
-trivy config --skip-dirs '**/.terraform/**' .
-```
+Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
+wrap the [LibreDevOpsHelpers](https://www.powershellgallery.com/packages/LibreDevOpsHelpers)
+PowerShell module (the same engine the `libre-devops/terraform-azure` action runs in CI). Install
+just with `brew install just`, or `uv tool add rust-just` then `uv run just <recipe>`.
 
-The 29 offline cases cover both signers, failed CLI calls, disabled shared keys, staged URLs,
-deployment versions, workflow packaging, authentication and telemetry. Mocked tests check the
-request options and stored metadata. Only a live deployment can confirm the platform fetch.
+Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
+PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
+`just plan`, `just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
+plan/apply/destroy recipes mirror the action; `just e2e` applies an example then always destroys
+it, defaulting to `minimal`, so nothing is left running). Releasing is also `just`:
+`just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
+Terraform Registry picks up the tag.
+
+`terraform test` runs 29 offline cases with mocked providers and no Azure: both signers, failed CLI
+calls, disabled shared keys, staged URLs, deployment versions, workflow packaging, authentication
+and telemetry. They check the request options and the stored metadata; the platform fetch itself is
+checked by the `minimal` example's self-test.
 
 ## Security scan exceptions
 
 This module is scanned with [Trivy](https://github.com/aquasecurity/trivy); HIGH and CRITICAL
 findings fail the build. Any waiver is a deliberate, reviewed decision, never a way to quiet a
-finding that should be fixed.
+finding that should be fixed. Waivers live in [`.trivyignore.yaml`](./.trivyignore.yaml) (the
+machine-applied source of truth, passed to Trivy with `--ignorefile`) and are mirrored in the table
+below so the reason is auditable.
 
 | Trivy ID | Resource | Finding | Justification |
 |----------|----------|---------|---------------|
-| `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised against the **dependency** host module this module composes with and does not own. Trivy follows registry module sources, so a finding inside the host module surfaces here even though nothing in this repository declares that resource. The host module carries its own documented waiver for the same id, and its reasoning holds: a Logic App Standard reaches its runtime storage from platform ranges, so deny-by-default without private endpoints would break the app; the working lockdown is VNet integration plus private endpoints, which its `private_storage` mode wires once the caller provides that topology. Scoped to downloaded module paths only, so it can never mask a finding in this repository's own code. |
-| `AVD-AZU-0012` | the example's deployment-package account (`libre-devops/storage-account/azurerm`) in `examples/` | Storage account network rules default action should be Deny | The minimal example's deployment-package account sets `network_rules.default_action = "Allow"` on purpose. An earlier version set Deny with the `AzureServices` bypass and the live self-test failed with a 403 writing the package blob: the bypass covers the platform fetching the package, not the runner writing it. The working lockdowns are caller topology (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet), described under Private networking. Scoped to `examples/` only. |
+| `AVD-AZU-0012` | `azurerm_storage_account` in `libre-devops/logic-app-standard/azurerm` | Storage account network rules default action should be Deny | Raised inside the host module, a dependency this module composes with and does not own (Trivy follows registry module sources). The host module documents its own waiver for the same id: a Logic App Standard reaches its runtime storage from platform ranges unless `private_storage` supplies private endpoints. Scoped to downloaded module paths only. |
+| `AVD-AZU-0012` | the `minimal` example's deployment-package account (`libre-devops/storage-account/azurerm`) | Storage account network rules default action should be Deny | The account sets `network_rules.default_action = "Allow"` on purpose: a hosted runner writes the package blob, and the `AzureServices` bypass covers the platform fetching it, not the runner writing it. The locked-down options (an `ip_rules` allow-list of the runner's egress IP, or a blob private endpoint with a runner inside the VNet) are under Private networking. Scoped to `examples/` only. |
 | `AVD-AZU-0010` | the `private-ase` example's deployment-package account (`libre-devops/storage-account/azurerm`) | Storage account network rules should allow the trusted Microsoft services bypass | The example sets `bypass = ["None"]` on purpose: nothing relies on a trusted-service exception. The ASE apps fetch the package through the account's blob private endpoint, the runner writes it from the one allow-listed IP (or from inside the VNet), and `listServiceSas` is a management-plane call. The account also sits in a network security perimeter in Enforced mode, where Microsoft documents that trusted-service exceptions are not honoured. Scoped to downloaded module paths only. |
 
-## Status
+## Reference
 
-The [private ASE example](examples/private-ase/README.md#live-runs) records three internal
-attempts. The earlier minimal example below used the service SAS path.
-
-The live run used the minimal example in the Libre DevOps test subscription, in UK West, with this
-module and the host module's 5.1.0 code. UK South was not usable: the subscription's App Service
-"Total Regional VMs" quota there is 0, which is what stopped the August 2026 attempt. From an empty
-resource group:
-
-- **A clean apply** created all 11 resources in 162 seconds: the WS1 plan, the Logic App, both
-  storage accounts, the package blob, the `listServiceSas` SAS and the deployment, which took 37
-  seconds and ended with the record `Succeeded` (Kudu status 4).
-- **The content landed and ran.** The platform fetched the package with the `listServiceSas` token,
-  the workflow was listed `Healthy`, a fired trigger produced a `Succeeded` run, and the deployed
-  `workflow.json` carried the `templatefile` value.
-- **A re-plan** showed no change in this module.
-- **A content change** produced a new blob, a new SAS and a new deployment (31 seconds), and the new
-  text was in the deployed `workflow.json`.
-- **A package that does not exist** failed the apply with the record `Failed`, and the existing
-  workflow stayed in place and `Healthy`.
-- **Destroy** removed everything, and the resource group was gone afterwards.
-
-The run found one defect, fixed in 5.1.0: up to 5.0.x every apply deployed the content and then
-failed after a 30 minute timeout (see Upgrading from 5.0.x to 5.1.0).
-
-The August 2026 attempt stopped before the host existed, for two reasons: the example's package
-account denied the runner that writes the blob (fixed; see the comment in
-`examples/minimal/main.tf`), and the UK South quota above.
-
-Not run live: a package account behind a private endpoint, the fetch over VNet integration, an App
-Service Environment v3 (the `private-ase` example is validated and planned, 104 resources in
-internal mode and 111 in external mode, but not applied), and the `app_insights_enhanced_telemetry`
-setting.
+The Requirements, Providers, Inputs, Outputs, and Resources below are generated by `terraform-docs`.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
