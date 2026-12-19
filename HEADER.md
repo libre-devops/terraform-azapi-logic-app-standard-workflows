@@ -68,6 +68,14 @@ or your own configuration. App settings have one owner, the host module: a conte
 wrote `WEBSITE_RUN_FROM_PACKAGE` would change the same attribute on every apply. ZipDeploy touches
 no app settings.
 
+A ZipDeploy fails if the site restarts while it runs: the deployment record ends `Failed` with an
+empty message. Anything else that writes to the app in the same apply should finish first. A
+diagnostic setting on the app is the common case: creating it makes App Service update the site,
+which restarts the app's deployment service for about twenty seconds. Pass the app's id to this
+module through a resource that waits, as [`examples/private-ase`](./examples/private-ase) does with
+`time_sleep.apps_settled`; a second apply also recovers, because the failed deployment is not in
+state.
+
 ## Usage
 
 ```hcl
