@@ -87,7 +87,7 @@ storage as soon as it starts.
   is not charged twice.
 - With the private endpoints and DNS zones, a month costs about GBP 359 in internal mode and
   GBP 364 in external mode, before logs.
-- A full run (apply, check, destroy) takes 60 to 90 minutes and costs GBP 1 to 2.
+- A full run (apply, check, destroy) takes 60 to 90 minutes and costs about GBP 1.
 - In UK South the ASE took about 11 minutes to create and the plan about 16 more. Allow an hour:
   [an ASE can take that long](https://learn.microsoft.com/azure/app-service/environment/creation).
   The destroy took about 19 minutes.
@@ -160,13 +160,14 @@ Internal mode uses none. External mode uses one, Microsoft Sentinel, and the ASE
 outbound 443 to `AzureConnectors.UKSouth` for it.
 
 **Sentinel rules cannot read the workspace inside the perimeter.** In external mode Sentinel is on
-the main workspace, outside the perimeter, and the storage accounts' logs go to the second
-workspace, inside it. An analytics rule that names the inside workspace is refused when you save
-it. To alert on one account's logs, set that account's perimeter association to `Learning` and add
-a second diagnostic setting that sends its logs to the main workspace.
+the main workspace, outside the perimeter. The storage accounts' logs go to the second workspace,
+inside it, because an `Enforced` perimeter delivers a member's logs only to a workspace in the same
+perimeter. An analytics rule that names the inside workspace is refused when you save it. To alert
+on one account's logs, set that account's perimeter association to `Learning` and add a second
+diagnostic setting that sends its logs to the main workspace.
 
 **Logs are slow to start.** A new diagnostic setting can take up to 90 minutes to deliver its
-first rows.
+first rows. That includes the second setting above.
 
 **The flow log stays empty.** VNet flow logs do not record App Service or private endpoint
 traffic, which is all this network holds. It is there for whatever you add later.
