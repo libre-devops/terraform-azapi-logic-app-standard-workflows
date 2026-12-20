@@ -148,7 +148,7 @@ validates it in your editor. A workflow copied from Consumption that reads
 ```hcl
 module "logic_app_workflows" {
   source  = "libre-devops/logic-app-standard-workflows/azapi"
-  version = "~> 5.2"
+  version = "~> 5.3"
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 
