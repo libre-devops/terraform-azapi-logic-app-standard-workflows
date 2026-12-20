@@ -46,9 +46,9 @@ variable "loc" {
 }
 
 variable "monitor_private_link" {
-  description = "Send rows and telemetry through an Azure Monitor private link scope. false builds no scope: the apps reach Azure Monitor's public endpoint with a Microsoft Entra token. Use false where the network shares its private DNS with others."
+  description = "Build an Azure Monitor private link scope and send rows and telemetry through it. false builds none: the apps reach Azure Monitor's public endpoints with a Microsoft Entra token. Use true only where the network keeps its private DNS to itself."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "nsp_access_mode" {

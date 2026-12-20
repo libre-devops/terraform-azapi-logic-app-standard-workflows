@@ -35,7 +35,7 @@ remove a workflow, deploy a package without it.
 
 The module owns content, never the host. The plan, runtime storage and site come from
 [`libre-devops/logic-app-standard/azurerm`](https://registry.terraform.io/modules/libre-devops/logic-app-standard/azurerm),
-from [`terraform-azapi-logic-app-standard`](https://github.com/libre-devops/terraform-azapi-logic-app-standard)
+from [`libre-devops/logic-app-standard/azapi`](https://registry.terraform.io/modules/libre-devops/logic-app-standard/azapi)
 (the same inputs, and on an App Service Environment v3 a host with no storage keys), or from your
 own configuration. App settings belong to the host; ZipDeploy changes none of them.
 
@@ -148,7 +148,7 @@ validates it in your editor. A workflow copied from Consumption that reads
 ```hcl
 module "logic_app_workflows" {
   source  = "libre-devops/logic-app-standard-workflows/azapi"
-  version = "~> 5.3"
+  version = "~> 5.4"
 
   logic_app_id = module.logic_app_standard.logic_app_ids["logic-ldo-uks-prd-01"]
 

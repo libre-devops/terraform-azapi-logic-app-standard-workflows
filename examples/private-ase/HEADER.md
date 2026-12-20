@@ -58,7 +58,7 @@ triggered.
 - A virtual network with a subnet for the ASE and one for private endpoints, an NSG on each, and a
   VNet flow log.
 - The ASE, one I1v2 plan and the two Logic Apps. The plan and the apps come from
-  [`terraform-azapi-logic-app-standard`](https://github.com/libre-devops/terraform-azapi-logic-app-standard).
+  [`libre-devops/logic-app-standard/azapi`](https://registry.terraform.io/modules/libre-devops/logic-app-standard/azapi).
 - A storage account for each app and a third for the deployment package. The apps reach all three
   through private endpoints.
 - Two Log Analytics workspaces, Application Insights, a data collection endpoint and rule, and
@@ -85,8 +85,8 @@ storage as soon as it starts.
 - An ASE v3 bills one I1v2 instance for every hour it exists, even when it is empty: about GBP 0.43
   an hour in UK South, or GBP 315 a month if you forget it. The plan here is that instance, so it
   is not charged twice.
-- With the private endpoints and DNS zones, a month costs about GBP 359 in internal mode and
-  GBP 364 in external mode, before logs.
+- With the private endpoints and DNS zones, a month costs about GBP 355 in internal mode and
+  GBP 360 in external mode, before logs. The private link scope adds about GBP 7.
 - A full run (apply, check, destroy) takes 60 to 90 minutes and costs about GBP 1.
 - In UK South the ASE took about 11 minutes to create and the plan about 16 more. Allow an hour:
   [an ASE can take that long](https://learn.microsoft.com/azure/app-service/environment/creation).
@@ -176,22 +176,23 @@ traffic, which is all this network holds. It is there for whatever you add later
 the NSGs, and everything else is denied. If you add a firewall, the egress diagram lists what it
 has to allow.
 
-## Azure Monitor: with or without a private link scope
+## Azure Monitor: no private link scope by default
 
-By default the apps send rows and telemetry through an Azure Monitor private link scope (AMPLS).
-Think before you put one in a network that shares its private DNS with others, which is the usual
-hub and spoke arrangement. The scope's DNS zones answer for every Azure Monitor resource, so every
-network on that DNS starts sending its workspace queries and Application Insights telemetry to your
-scope, and in Private Only mode those are refused for anything outside it. One workload's scope
-becomes everyone's.
+The apps send rows and telemetry to Azure Monitor's public endpoints with a Microsoft Entra token,
+through one NSG rule for the `AzureMonitor` service tag. Local authentication is off, and only the
+two apps hold the role that can write rows.
 
-`-var monitor_private_link=false` builds the same stack without it. The apps then reach Azure
-Monitor's public endpoint with a Microsoft Entra token, through one NSG rule for the `AzureMonitor`
-service tag. Local authentication stays off, and only the two apps hold the role that can write.
+`-var monitor_private_link=true` builds an Azure Monitor private link scope (AMPLS) and sends that
+traffic through its private endpoint instead, with public ingestion off. Use it only where the
+network keeps its private DNS to itself. On shared private DNS, the usual hub and spoke
+arrangement, the scope's zones answer for every Azure Monitor resource, so every network on that
+DNS starts sending its workspace queries and Application Insights telemetry to your scope, and in
+Private Only mode those are refused for anything outside it. One workload's scope becomes
+everyone's.
 
 ![Libre DevOps - AMPLS Shared DNS Diagram](https://raw.githubusercontent.com/libre-devops/terraform-azapi-logic-app-standard-workflows/main/docs/diagrams/export/private-ase-Why-no-private-link-scope.svg)
 
-Set this before the first apply. Changing it on a built stack works, but replace the data
+Set this before the first apply. Taking the scope off a built stack works, but replace the data
 collection rule and endpoint in the same apply, or the endpoint can go on refusing public calls.
 In internal mode the change also replaces the second workspace, so export what you need from it
 first.
@@ -207,7 +208,7 @@ terraform apply -var monitor_private_link=false \
 | Variable | Default | Change it when |
 |---|---|---|
 | `ase_mode` | `internal` | You need Sentinel playbooks: `external`. |
-| `monitor_private_link` | `true` | The network shares its private DNS: `false`. |
+| `monitor_private_link` | `false` | Azure Monitor traffic has to stay on a private endpoint, and the network keeps its private DNS to itself: `true`. |
 | `package_sas_type` | `user_delegation` | The runner has no Azure CLI: `service`, which turns shared key access on for the package account only. |
 | `allow_runner_ip` | `true` | The runner is inside the network: `false`, with its subnet in `runner_address_prefixes`. |
 | `allow_subscription_identities` | `true` | Only the runner's IP should reach the package account: `false`. |
@@ -237,13 +238,14 @@ The pages come from
 |---|---|
 | [Internal mode](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Internal-mode.svg) | The default build. |
 | [External mode](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-External-mode.svg) | The build with Microsoft Sentinel. |
-| [External mode, no AMPLS](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-External-mode--no-AMPLS.svg) | The same without the private link scope. |
+| [Internal mode, with AMPLS](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Internal-mode--with-AMPLS.svg) | Internal mode with the private link scope. |
+| [External mode, with AMPLS](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-External-mode--with-AMPLS.svg) | External mode with the private link scope. |
 | [Network boundary, ingress](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Network-boundary--ingress.svg) | What reaches the deployment from outside, and what is refused. |
 | [Network boundary, egress](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Network-boundary--egress.svg) | What leaves the apps, by NSG rule. |
 | [The controls](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-The-controls.svg) | Where each switch acts, with every NSG rule. |
 | [Turning the controls on](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Turning-the-controls-on.svg) | The fault-finding steps above. |
 | [Why no private link scope](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Why-no-private-link-scope.svg) | The shared DNS problem. |
-| [Without a private link scope](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Without-a-private-link-scope.svg) | The public Azure Monitor path. |
+| [Without a private link scope](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-Without-a-private-link-scope.svg) | The public Azure Monitor path the default build uses. |
 | [One apply, step by step](https://github.com/libre-devops/terraform-azapi-logic-app-standard-workflows/blob/main/docs/diagrams/export/private-ase-One-apply--step-by-step.svg) | The order Terraform builds in, and the waits. |
 
 ## Teardown

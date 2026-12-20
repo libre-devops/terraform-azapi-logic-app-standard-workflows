@@ -1,6 +1,6 @@
 # Two Logic App Standard apps on an App Service Environment v3. ase_mode picks the build:
 #
-#   internal  (the default) An internal ASE: nothing has a public address.
+#   internal  (the default) An internal ASE: the apps have no public address.
 #   external  An external ASE for Microsoft Sentinel playbooks: a public address that admits only
 #             the AzureSentinel service tag.
 #
@@ -505,7 +505,7 @@ module "data_collection" {
 }
 
 # The Azure Monitor private link scope: ingestion only through its private endpoint, queries open.
-# Not built with monitor_private_link = false; the README says when to leave it out.
+# Built only with monitor_private_link = true; the README says when that is safe.
 module "monitor_private_link_scope" {
   source  = "libre-devops/monitor-private-link-scope/azurerm"
   version = "~> 5.0"
@@ -559,7 +559,8 @@ module "monitor_private_endpoint" {
 # scm site closed. public_network_access is set by name because an unset value turns public access
 # off once the app has a private endpoint.
 module "logic_app_standard" {
-  source = "git::https://github.com/libre-devops/terraform-azapi-logic-app-standard.git?ref=5.0.0"
+  source  = "libre-devops/logic-app-standard/azapi"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location

@@ -1,5 +1,5 @@
 variable "logic_app_id" {
-  description = "Resource id of the existing Logic App Standard site (Microsoft.Web/sites) the workflows deploy into. This module never creates the host: the plan, storage account and site come from libre-devops/logic-app-standard/azurerm, terraform-azapi-logic-app-standard or your own configuration."
+  description = "Resource id of the existing Logic App Standard site (Microsoft.Web/sites) the workflows deploy into. This module never creates the host: the plan, storage account and site come from libre-devops/logic-app-standard/azurerm, libre-devops/logic-app-standard/azapi or your own configuration."
   type        = string
 
   validation {
