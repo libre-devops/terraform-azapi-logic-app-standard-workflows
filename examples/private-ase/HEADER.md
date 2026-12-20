@@ -203,6 +203,9 @@ terraform apply -var monitor_private_link=false \
   -replace='module.data_collection.azurerm_monitor_data_collection_endpoint.this["dce-ldo-uks-<name>-002"]'
 ```
 
+After that apply the workflows' rows can be refused with 403 for up to 30 minutes, until the new
+rule's role assignments take effect. The runs succeed again without a change.
+
 ## The switches
 
 | Variable | Default | Change it when |
