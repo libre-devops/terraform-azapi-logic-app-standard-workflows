@@ -1,17 +1,17 @@
 variable "allow_runner_ip" {
-  description = "Let the public IP of whatever runs Terraform reach the package account (firewall ip_rules and a network security perimeter inbound rule) and, in internal mode, the workspace (perimeter inbound rule, for the verification queries; in external mode the workspace is outside the perimeter, see ase_mode). Set false for a runner inside the VNet or a peered one: the package account's public endpoint is then off altogether, set allow_subscription_identities = false too to remove the remaining runner rule. The runner reaches the package through its private endpoint (see runner_address_prefixes)."
+  description = "Let the public IP of whatever runs Terraform reach the package account and the workspace inside the perimeter. Set false for a runner inside the VNet or a peered one, with runner_address_prefixes."
   type        = bool
   default     = true
 }
 
 variable "allow_subscription_identities" {
-  description = "Give the runner network security perimeter profile (the package account and, in internal mode, the workspace) an inbound rule for this subscription, which admits callers that authenticate with a managed identity from it. The private profile (runtime storage accounts, Key Vault and the internal DCE) never gets one, so those stay reachable only through private endpoints. Set false to leave the runner profile with only the runner IP rule (allow_runner_ip)."
+  description = "Let callers with a managed identity from this subscription reach the package account and the workspace inside the perimeter. The runtime storage accounts never get this rule."
   type        = bool
   default     = true
 }
 
 variable "ase_mode" {
-  description = "The ASE's mode. internal (the default) builds an internal (ILB) ASE with no public endpoint on any app. external builds an external ASE for Microsoft Sentinel playbooks: the apps answer on a public address restricted to the AzureSentinel service tag, Microsoft Sentinel is onboarded on the workspace, and an automation rule runs an incident playbook on app 1; runtime storage, the package fetch and the DCE stay private. The ASE's load balancing mode is fixed at creation, so changing this replaces the ASE. See the README's mode table."
+  description = "internal (the default) builds an internal ASE with no public address. external builds an external ASE for Microsoft Sentinel playbooks, with a public address that admits only the AzureSentinel service tag. Changing it replaces the ASE."
   type        = string
   default     = "internal"
 
@@ -22,7 +22,7 @@ variable "ase_mode" {
 }
 
 variable "deny_other_outbound" {
-  description = "Deny every outbound connection the two NSGs do not allow by name (DenyAllOutbound at priority 4096 on both subnets). false leaves Azure's default outbound rules in charge, for turning the controls on one at a time."
+  description = "Deny every outbound connection the two NSGs do not allow by name. false leaves Azure's default outbound rules in place, for finding a fault."
   type        = bool
   default     = true
 }
@@ -46,13 +46,13 @@ variable "loc" {
 }
 
 variable "monitor_private_link" {
-  description = "Reach Azure Monitor through an Azure Monitor private link scope (the default): the DCE, the main workspace and Application Insights take ingestion only through the scope's private endpoint. false builds no scope, private endpoint or Azure Monitor private DNS zone: the three accept ingestion on their public endpoints, authenticated with Microsoft Entra ID, the ASE subnet's NSG allows HTTPS to the AzureMonitor service tag, and the main workspace and the DCE stay outside the perimeter. Use false where the virtual network shares its private DNS with other networks: a scope's zones answer for every Azure Monitor resource, not only the ones in the scope."
+  description = "Send rows and telemetry through an Azure Monitor private link scope. false builds no scope: the apps reach Azure Monitor's public endpoint with a Microsoft Entra token. Use false where the network shares its private DNS with others."
   type        = bool
   default     = true
 }
 
 variable "nsp_access_mode" {
-  description = "Access mode of every network security perimeter association. Enforced (the default) obeys only the perimeter's rules; Learning falls back to each resource's own firewall when no perimeter rule matches, which helps to find a request that Enforced blocks. Private endpoint traffic is not subject to the perimeter in either mode."
+  description = "Access mode of every network security perimeter association. Enforced obeys only the perimeter's rules. Learning logs what the perimeter would deny and falls back to each resource's own firewall, for finding a fault."
   type        = string
   default     = "Enforced"
 
@@ -63,7 +63,7 @@ variable "nsp_access_mode" {
 }
 
 variable "package_sas_type" {
-  description = "How the package SAS is signed. user_delegation (the default) uses the Azure CLI on the runner and leaves shared key access off on the package account. service is signed by ARM with the account key, for runners without the Azure CLI, and turns shared key access on for the package account only."
+  description = "How the package link is signed. user_delegation uses the Azure CLI on the runner and keeps shared key access off on the package account. service is signed by ARM with the account key, for a runner without the Azure CLI, and turns shared key access on for the package account only."
   type        = string
   default     = "user_delegation"
 
@@ -74,13 +74,13 @@ variable "package_sas_type" {
 }
 
 variable "runner_address_prefixes" {
-  description = "Address prefixes of a self-hosted runner inside the VNet or a peered one, allowed through the private endpoint subnet's NSG on 443 to upload the package. Use with allow_runner_ip = false; the runner's network also needs the privatelink.blob.core.windows.net zone."
+  description = "Address prefixes of a runner inside the VNet or a peered one, allowed to the private endpoint subnet on 443. Use with allow_runner_ip = false. The runner's network also needs the privatelink.blob.core.windows.net zone."
   type        = list(string)
   default     = []
 }
 
 variable "scm_ip_restriction_default_action" {
-  description = "External mode only: what each app's scm (Kudu) site does with public traffic no rule matches. Deny (the default) closes the public scm site completely. The ARM ZipDeploy this example uses works with Deny; set Allow if a deploy of your own fails with it. Internal mode leaves the scm site alone: it is on the internal load balancer."
+  description = "External mode only: what each app's scm (Kudu) site does with public traffic. Deny closes it, and the ARM ZipDeploy this example uses still works. Set Allow if a deployment of your own needs the scm site."
   type        = string
   default     = "Deny"
 
@@ -91,7 +91,7 @@ variable "scm_ip_restriction_default_action" {
 }
 
 variable "sentinel_api_version" {
-  description = "External mode only: Microsoft.SecurityInsights api-version the playbook uses to read the incident back from Azure Resource Manager."
+  description = "External mode only: the Microsoft.SecurityInsights api-version the playbook uses to read the incident."
   type        = string
   default     = "2025-09-01"
 }
@@ -103,7 +103,7 @@ variable "short" {
 }
 
 variable "web_api_version" {
-  description = "Microsoft.Web api-version app 2's workflow uses for the listCallbackUrl call to ARM."
+  description = "The Microsoft.Web api-version app 2's workflow uses to ask ARM for the callback URL."
   type        = string
   default     = "2024-04-01"
 }

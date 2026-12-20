@@ -13,7 +13,7 @@
         },
         "actions": {
             "Get_peer_callback_URL": {
-                "description": "Asks ARM for the other app's trigger URL (Workflow Triggers - List Callback Url) with this app's system identity, which holds, on that app only, the custom role this example creates, Logic App Standard callback URL reader, whose one action lists a trigger's callback URL. The URL is fetched at run time, so it is never in Terraform state; secure outputs keep its SAS out of run history.",
+                "description": "Asks ARM for the other app's trigger URL with this app's system identity. The URL is fetched at run time, so it is never in Terraform state, and secure outputs keep its signature out of run history.",
                 "type": "Http",
                 "inputs": {
                     "method": "POST",
@@ -33,7 +33,7 @@
                 "runAfter": {}
             },
             "${call_action}": {
-                "description": "The callback URL's host is ${callback_host}, which ${call_route}. Secure inputs keep the SAS out of run history.",
+                "description": "The callback URL's host is ${callback_host}, which ${call_route}. Secure inputs keep the signature out of run history.",
                 "type": "Http",
                 "inputs": {
                     "method": "POST",

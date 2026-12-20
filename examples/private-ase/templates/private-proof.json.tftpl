@@ -4,7 +4,7 @@
         "contentVersion": "1.0.0.0",
         "triggers": {
             "Recurrence_every_5_minutes": {
-                "description": "Fires every five minutes, so a proof run has rows within minutes of the deploy. Needs Always On: on an Isolated v2 plan the host otherwise idles and timers stop.",
+                "description": "Every five minutes. Needs Always On: without it the host idles and the timer stops.",
                 "type": "Recurrence",
                 "recurrence": {
                     "frequency": "Minute",
@@ -14,7 +14,7 @@
         },
         "actions": {
             "Send_proof_row_to_DCE": {
-                "description": "Logs ingestion API call to the DCE, whose public endpoint is off: the name resolves to the Azure Monitor private endpoint through the VNet's zones. The body is a JSON array of rows matching the DCR stream. The app's system identity signs the call; it holds Monitoring Metrics Publisher on the DCR.",
+                "description": "Posts a row to the data collection endpoint. The app's system identity signs the call, and holds Monitoring Metrics Publisher on the data collection rule.",
                 "type": "Http",
                 "inputs": {
                     "method": "POST",

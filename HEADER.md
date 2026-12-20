@@ -199,8 +199,9 @@ move the host module to `~> 5.0`. Nothing else changes.
 - [`examples/minimal`](./examples/minimal) - one Logic App on a WS1 plan, one workflow, and a
   package account from the storage-account module. The CI self-test applies it and then destroys it.
 - [`examples/private-ase`](./examples/private-ase) - Logic Apps on an App Service Environment v3,
-  internal or external (for Microsoft Sentinel), with private storage, a private package fetch,
-  NSGs and a network security perimeter. Not in the self-test: an ASE bills from its first hour.
+  internal or external (for Microsoft Sentinel), with private storage and no storage keys, a
+  private package fetch, NSGs and a network security perimeter. Not in the self-test: an ASE bills
+  from its first hour.
 
 ## Developing
 

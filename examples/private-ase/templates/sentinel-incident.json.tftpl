@@ -4,7 +4,7 @@
         "contentVersion": "1.0.0.0",
         "triggers": {
             "Microsoft_Sentinel_incident": {
-                "description": "The Microsoft Sentinel incident trigger (operation ASI_incident_trigger_subscribe, a managed webhook trigger). An automation rule runs it when an incident is created; Sentinel calls this app's public address, which admits only the AzureSentinel service tag. The connection is the V2 azuresentinel connection named in connections.json.",
+                "description": "The Microsoft Sentinel incident trigger. An automation rule runs it when an incident is created.",
                 "type": "ApiConnectionWebhook",
                 "inputs": {
                     "host": {
@@ -21,7 +21,7 @@
         },
         "actions": {
             "Add_comment_to_incident": {
-                "description": "Add comment to incident (V3), operation AddIncidentComment_v3. The connection signs in as this app's system identity, which holds Microsoft Sentinel Responder on the workspace.",
+                "description": "Adds a comment to the incident through the connection, as this app's system identity.",
                 "type": "ApiConnection",
                 "inputs": {
                     "host": {
@@ -39,7 +39,7 @@
                 "runAfter": {}
             },
             "Read_incident_from_Sentinel": {
-                "description": "Reads the incident back from the Microsoft Sentinel API through Azure Resource Manager, signed in as this app's system identity. This call does not use the managed connector: it leaves the ASE subnet for the AzureResourceManager service tag, and Microsoft Sentinel Responder on the workspace allows the read.",
+                "description": "Reads the incident back through Azure Resource Manager with this app's system identity, without the connector.",
                 "type": "Http",
                 "inputs": {
                     "method": "GET",
@@ -59,7 +59,7 @@
                 }
             },
             "Send_incident_row_to_DCE": {
-                "description": "Records the run through the private DCE, as the other workflows do: a row whose Message names the incident number is the evidence that the playbook ran on the ASE and still reached Azure Monitor privately.",
+                "description": "Writes a row that names the incident number.",
                 "type": "Http",
                 "inputs": {
                     "method": "POST",

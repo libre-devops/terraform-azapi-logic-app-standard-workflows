@@ -7,11 +7,6 @@ provider "azurerm" {
       prevent_deletion_if_contains_resources = false
     }
 
-    # The example's vault and its secrets go with the stack on destroy.
-    key_vault {
-      purge_soft_delete_on_destroy = true
-    }
-
     # A Log Analytics workspace is only soft-deleted by default, and an apply under the same name
     # within 14 days recovers it, custom table included, which the data collection rule refuses
     # (InvalidOutputTable). Purging on destroy gives every apply a new workspace.
@@ -25,7 +20,6 @@ provider "azurerm" {
   # Sentinel.
   resource_providers_to_register = concat([
     "Microsoft.Insights",
-    "Microsoft.KeyVault",
     "Microsoft.ManagedIdentity",
     "Microsoft.Network",
     "Microsoft.OperationalInsights",

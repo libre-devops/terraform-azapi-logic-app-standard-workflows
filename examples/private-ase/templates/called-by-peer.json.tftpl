@@ -4,7 +4,7 @@
         "contentVersion": "1.0.0.0",
         "triggers": {
             "manual": {
-                "description": "Called by the other app on the ASE, through ${inbound_path}. The caller signs nothing itself: the callback URL it fetched from ARM carries the SAS.",
+                "description": "Called by the other app, through ${inbound_path}. The callback URL the caller fetched from ARM carries the signature.",
                 "type": "Request",
                 "kind": "Http",
                 "inputs": {
@@ -25,7 +25,7 @@
         },
         "actions": {
             "Send_call_row_to_DCE": {
-                "description": "Records the call: a row from this app whose Message names the caller is the evidence that app-to-app traffic over ${inbound_path} worked.",
+                "description": "Writes a row that names the caller.",
                 "type": "Http",
                 "inputs": {
                     "method": "POST",
