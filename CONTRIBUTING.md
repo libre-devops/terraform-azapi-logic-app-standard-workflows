@@ -47,6 +47,15 @@ Our `Terraform-Release.ps1` script will help with this.
 Our `Terraform-Release.ps1` script will help with this.
 2. Now, you're ready to submit your pull request!
 
+## Terraform policies
+
+`policies/` holds Terraform policies for the resources this repository manages, and `tests/` their tests
+(`*.policytest.hcl`). When a change adds or alters a secure default, change its policy and tests with it,
+then run `just policy`, which needs
+[tfpolicy](https://developer.hashicorp.com/terraform/policy/install). Every policy only warns
+(`enforcement_level = "advisory"`), asks for one thing, and has a test that fails without it: see the
+[Terraform policy standards](https://libredevops.org/docs/documents/terraform-policy-standards).
+
 ## All Contributions are Subject to the MIT License
 
 In essence, when you provide code changes, your contributions automatically fall under the same [MIT License](http://choosealicense.com/licenses/mit/) that governs the project. If this raises concerns, please reach out to the maintainers.
